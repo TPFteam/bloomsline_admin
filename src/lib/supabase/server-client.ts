@@ -52,11 +52,11 @@ export function createRouteHandlerClient(request: NextRequest, response: NextRes
   )
 }
 
-// Admin client for server-side operations (requires service role key)
+// Admin client — connects to the MAIN Bloomsline project (where all data lives)
 export function createAdminClient() {
   return createSupabaseClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    process.env.MAIN_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.MAIN_SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY!,
     {
       auth: {
         autoRefreshToken: false,

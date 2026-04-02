@@ -21,7 +21,7 @@ const t = {
 export function useLanguage() {
   return {
     locale: 'en' as string,
-    setLocale: (_l: string) => {},
+    setLocale: (_l: string, _persist?: boolean) => {},
     t,
   }
 }

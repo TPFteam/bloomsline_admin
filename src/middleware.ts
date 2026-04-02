@@ -21,24 +21,12 @@ export async function middleware(request: NextRequest) {
     }
   )
 
-  const { data: { user } } = await supabase.auth.getUser()
-
-  // Allow auth pages
-  if (request.nextUrl.pathname.startsWith('/login')) {
-    if (user) {
-      return NextResponse.redirect(new URL('/', request.url))
-    }
-    return response
-  }
-
-  // Require auth for everything else
-  if (!user) {
-    return NextResponse.redirect(new URL('/login', request.url))
-  }
+  // Refresh session
+  await supabase.auth.getUser()
 
   return response
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|api).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 }

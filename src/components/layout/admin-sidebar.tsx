@@ -9,8 +9,6 @@ import { useRouter } from 'next/navigation'
 const navItems = [
   { href: '/', icon: Home, label: 'Dashboard' },
   { href: '/practitioners', icon: Users, label: 'Practitioners' },
-  { href: '/resources', icon: BookOpen, label: 'Resources' },
-  { href: '/invites', icon: Mail, label: 'Invites' },
   { href: '/dataroom', icon: FolderOpen, label: 'Dataroom' },
   { href: '/settings', icon: Settings, label: 'Settings' },
 ]

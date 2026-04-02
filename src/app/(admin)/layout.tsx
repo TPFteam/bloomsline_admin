@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/browser-client'
 import { AdminSidebar } from '@/components/layout/admin-sidebar'
@@ -10,13 +10,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null)
   const [loading, setLoading] = useState(true)
   const router = useRouter()
+  const checkedRef = useRef(false)
 
   useEffect(() => {
+    if (checkedRef.current) return
+    checkedRef.current = true
+
     async function checkAccess() {
       const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
+      const { data: { session } } = await supabase.auth.getSession()
 
-      if (!user) {
+      if (!session?.user) {
         router.replace('/login')
         return
       }
@@ -24,7 +28,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       const { data } = await supabase
         .from('admin_users')
         .select('*')
-        .eq('user_id', user.id)
+        .eq('user_id', session.user.id)
         .eq('is_active', true)
         .single()
 
@@ -38,7 +42,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }
 
     checkAccess()
-  }, [router])
+  }, [])
 
   if (loading) {
     return (

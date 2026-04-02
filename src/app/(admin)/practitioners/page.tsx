@@ -187,13 +187,8 @@ export default function AdminPractitionersPage() {
         return
       }
 
-      const { data: userData } = await supabase
-        .from('users')
-        .select('id, full_name, avatar_url, email')
-        .eq('id', authUser.id)
-        .single()
-
-      if (userData) setUser(userData as User)
+      // User profile comes from admin auth, not main DB
+      setUser({ id: authUser.id, full_name: authUser.user_metadata?.full_name || authUser.email || '', avatar_url: authUser.user_metadata?.avatar_url || null, email: authUser.email || '' } as User)
 
       const res = await fetch('/api/admin/practitioners')
       if (!res.ok) throw new Error('Failed to fetch')
@@ -452,7 +447,7 @@ export default function AdminPractitionersPage() {
                   </p>
                 </div>
                 <Button
-                  onClick={() => router.push('/admin/practitioners/new')}
+                  onClick={() => router.push('/practitioners/new')}
                   className="bg-gray-900 hover:bg-gray-800 text-white rounded-xl"
                 >
                   <Plus className="w-4 h-4 mr-2" />
@@ -535,7 +530,7 @@ export default function AdminPractitionersPage() {
                           </Link>
                         )}
                         <button
-                          onClick={() => router.push(`/admin/practitioners/${p.id}`)}
+                          onClick={() => router.push(`/practitioners/${p.id}`)}
                           className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
                           title="Edit"
                         >

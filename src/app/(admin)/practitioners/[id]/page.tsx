@@ -176,7 +176,7 @@ export default function AdminEditPractitionerPage({ params }: { params: Promise<
         }
       } catch {
         toast.error('Practitioner not found')
-        router.push('/admin/practitioners')
+        router.push('/practitioners')
       } finally {
         setLoading(false)
       }
@@ -256,22 +256,17 @@ export default function AdminEditPractitionerPage({ params }: { params: Promise<
       const fileExt = file.name.split('.').pop()
       const fileName = `public-practitioners/${Date.now()}.${fileExt}`
 
-      const { error: uploadError } = await supabase.storage
-        .from('avatars')
-        .upload(fileName, file, { upsert: true })
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('path', fileName)
 
-      if (uploadError) {
-        if (uploadError.message.includes('not found')) {
-          toast.error('Avatar storage is being set up. Please try again later.')
-          return
-        }
-        throw uploadError
+      const res = await fetch('/api/admin/upload', { method: 'POST', body: formData })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Upload failed')
       }
 
-      const { data: { publicUrl } } = supabase.storage
-        .from('avatars')
-        .getPublicUrl(fileName)
-
+      const { publicUrl } = await res.json()
       setForm(prev => ({ ...prev, avatar_url: publicUrl }))
       toast.success('Photo uploaded!')
     } catch (error) {
@@ -348,7 +343,7 @@ export default function AdminEditPractitionerPage({ params }: { params: Promise<
       toast.success(isNew ? 'Practitioner created!' : 'Practitioner updated!')
 
       if (isNew) {
-        router.push(`/admin/practitioners/${practitioner.id}`)
+        router.push(`/practitioners/${practitioner.id}`)
       } else {
         setForm(practitioner)
       }
@@ -448,22 +443,17 @@ export default function AdminEditPractitionerPage({ params }: { params: Promise<
       const fileExt = file.name.split('.').pop()
       const fileName = `publications/${Date.now()}-${pubId}.${fileExt}`
 
-      const { error: uploadError } = await supabase.storage
-        .from('avatars')
-        .upload(fileName, file, { upsert: true })
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('path', fileName)
 
-      if (uploadError) {
-        if (uploadError.message.includes('not found')) {
-          toast.error('Storage is being set up. Please try again later.')
-          return
-        }
-        throw uploadError
+      const res = await fetch('/api/admin/upload', { method: 'POST', body: formData })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Upload failed')
       }
 
-      const { data: { publicUrl } } = supabase.storage
-        .from('avatars')
-        .getPublicUrl(fileName)
-
+      const { publicUrl } = await res.json()
       updatePublication(pubId, 'image_url', publicUrl)
       toast.success('Image uploaded!')
     } catch (error) {
@@ -510,7 +500,7 @@ export default function AdminEditPractitionerPage({ params }: { params: Promise<
         <div className="p-8">
           {/* Action Buttons */}
           <div className="flex items-center justify-between mb-6">
-            <Link href="/admin/practitioners">
+            <Link href="/practitioners">
               <Button variant="outline" className="rounded-xl">
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 {locale === 'fr' ? 'Retour' : 'Back'}
