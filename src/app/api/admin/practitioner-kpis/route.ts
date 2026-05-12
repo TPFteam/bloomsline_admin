@@ -22,9 +22,11 @@ export async function GET() {
     const now = Date.now()
     const day = 24 * 60 * 60 * 1000
 
-    // Pull every fact table we need in parallel.
+    // Pull every fact table we need in parallel. Practitioners are
+    // scoped to real (non-demo) accounts so KPIs reflect the actual
+    // customer base, not internal test users.
     const [practRes, sessionsRes, bookingsRes, membersRes, schedulesRes, connectionsRes, authUsersRes] = await Promise.all([
-      supabase.from('users').select('id, full_name, email, created_at').eq('user_type', 'mentor'),
+      supabase.from('users').select('id, full_name, email, created_at').eq('user_type', 'mentor').eq('is_demo', false),
       supabase.from('sessions').select('id, practitioner_id, status, created_at'),
       supabase.from('bookings').select('id, practitioner_id, created_at, status'),
       supabase.from('members').select('id, practitioner_id'),
@@ -34,12 +36,16 @@ export async function GET() {
     ])
 
     const practitioners = practRes.data || []
-    const sessions = sessionsRes.data || []
-    const bookings = bookingsRes.data || []
-    const members = membersRes.data || []
-    const schedules = schedulesRes.data || []
-    const connections = connectionsRes.data || []
-    const authUsers = authUsersRes.data?.users || []
+    // Build a Set of real practitioner ids and filter every fact table
+    // through it. Without this, sessions/bookings/etc. owned by demo
+    // accounts would still inflate the leaderboard and at-risk lists.
+    const realIds = new Set(practitioners.map(p => p.id))
+    const sessions = (sessionsRes.data || []).filter(s => realIds.has(s.practitioner_id))
+    const bookings = (bookingsRes.data || []).filter(b => realIds.has(b.practitioner_id))
+    const members = (membersRes.data || []).filter(m => realIds.has(m.practitioner_id))
+    const schedules = (schedulesRes.data || []).filter(s => realIds.has(s.user_id))
+    const connections = (connectionsRes.data || []).filter(c => realIds.has(c.user_id))
+    const authUsers = (authUsersRes.data?.users || []).filter(u => realIds.has(u.id))
 
     // Index auth users by id for last_sign_in_at lookup
     const authById = new Map<string, { last_sign_in_at: string | null }>()

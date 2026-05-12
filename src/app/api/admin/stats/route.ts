@@ -5,32 +5,50 @@ export async function GET() {
   try {
     const supabase = createAdminClient()
 
-    const [practitioners, resources, members, bookings, sessions, sharedResources, responses] = await Promise.all([
-      supabase.from('users').select('id', { count: 'exact', head: true }).eq('user_type', 'mentor'),
-      supabase.from('resources').select('id', { count: 'exact', head: true }),
-      supabase.from('members').select('id', { count: 'exact', head: true }),
-      supabase.from('bookings').select('id', { count: 'exact', head: true }),
-      supabase.from('sessions').select('id', { count: 'exact', head: true }),
-      supabase.from('member_shared_resources').select('id', { count: 'exact', head: true }),
-      supabase.from('resource_responses').select('id', { count: 'exact', head: true }).eq('status', 'submitted'),
+    // Real (non-demo) practitioners — every other metric is scoped to these.
+    const { data: realPractRows } = await supabase
+      .from('users')
+      .select('id')
+      .eq('user_type', 'mentor')
+      .eq('is_demo', false)
+    const realIds = (realPractRows || []).map(r => r.id)
+
+    // No real practitioners — return all zeros without firing the remaining queries.
+    if (realIds.length === 0) {
+      return NextResponse.json({
+        stats: { practitioners: 0, resources: 0, members: 0, bookings: 0, sessions: 0, sharedResources: 0, responses: 0 },
+        recentBookings: [],
+        recentMembers: [],
+      })
+    }
+
+    const [resources, members, bookings, sessions, sharedResources, responses] = await Promise.all([
+      supabase.from('resources').select('id', { count: 'exact', head: true }).in('practitioner_id', realIds),
+      supabase.from('members').select('id', { count: 'exact', head: true }).in('practitioner_id', realIds),
+      supabase.from('bookings').select('id', { count: 'exact', head: true }).in('practitioner_id', realIds),
+      supabase.from('sessions').select('id', { count: 'exact', head: true }).in('practitioner_id', realIds),
+      supabase.from('member_shared_resources').select('id', { count: 'exact', head: true }).in('practitioner_id', realIds),
+      supabase.from('resource_responses').select('id', { count: 'exact', head: true }).eq('status', 'submitted').in('practitioner_id', realIds),
     ])
 
-    // Recent activity
+    // Recent activity — scoped to real practitioners only.
     const { data: recentBookings } = await supabase
       .from('bookings')
       .select('id, client_name, status, start_time, session_type')
+      .in('practitioner_id', realIds)
       .order('created_at', { ascending: false })
       .limit(5)
 
     const { data: recentMembers } = await supabase
       .from('members')
       .select('id, first_name, last_name, created_at, email')
+      .in('practitioner_id', realIds)
       .order('created_at', { ascending: false })
       .limit(5)
 
     return NextResponse.json({
       stats: {
-        practitioners: practitioners.count || 0,
+        practitioners: realIds.length,
         resources: resources.count || 0,
         members: members.count || 0,
         bookings: bookings.count || 0,
