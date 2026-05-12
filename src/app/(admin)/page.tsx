@@ -1,9 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Users, BookOpen, Mail, FolderOpen, Calendar, Share2, FileText, Loader2,
   TrendingUp, UserCheck, CalendarCheck, Activity, ChevronRight, AlertCircle, Clock,
+  CheckCircle2, Circle, ChevronDown,
 } from 'lucide-react'
 import Link from 'next/link'
 
@@ -20,15 +22,11 @@ interface Stats {
 interface RecentBooking { id: string; client_name: string; status: string; start_time: string; session_type: string }
 interface RecentMember { id: string; first_name: string; last_name: string; created_at: string; email: string | null }
 
-interface PractitionerKpis {
-  totalPractitioners: number
-  newThisWeek: number
-  activeLast30Days: number
-  withAtLeastOneBooking: number
-  withGoogleCalendar: number
-  avgSessionsPerPractitioner: number
-}
-interface FunnelStep { label: string; count: number; pct: number }
+interface PractitionerOption { id: string; name: string; email: string }
+
+// "All" mode response shape
+interface AllKpis { totalPractitioners: number; newThisWeek: number; activeLast30Days: number; withAtLeastOneBooking: number; withGoogleCalendar: number; avgSessionsPerPractitioner: number }
+interface FunnelStepAll { label: string; count: number; pct: number }
 interface LeaderboardRow {
   id: string; name: string; email: string
   sessions: number; members: number; bookings: number
@@ -38,32 +36,42 @@ interface LeaderboardRow {
 interface StuckRow { id: string; name: string; email: string; daysSinceSignup: number; lastSignInAt: string | null }
 interface DormantRow { id: string; name: string; email: string; sessions: number; lastSignInAt: string | null; daysSinceSignIn: number | null }
 
+// "Single" mode response shape
+interface SinglePractitioner { id: string; name: string; email: string; createdAt: string; lastSignInAt: string | null; status: 'active' | 'quiet' | 'dormant' }
+interface SingleKpis { sessions: number; members: number; bookings: number; resources: number; hasCalendar: boolean; lastSignInAt: string | null }
+interface FunnelStepSingle { label: string; completed: boolean }
+
+type KpiResponse =
+  | { mode: 'all'; practitioners: PractitionerOption[]; kpis: AllKpis; funnel: FunnelStepAll[]; leaderboard: LeaderboardRow[]; atRisk: { stuck: StuckRow[]; dormant: DormantRow[] } }
+  | { mode: 'single'; practitioners: PractitionerOption[]; practitioner: SinglePractitioner; kpis: SingleKpis; funnel: FunnelStepSingle[] }
+
 export default function AdminDashboard() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const selectedId = searchParams.get('practitionerId') || ''
+
   const [stats, setStats] = useState<Stats | null>(null)
   const [recentBookings, setRecentBookings] = useState<RecentBooking[]>([])
   const [recentMembers, setRecentMembers] = useState<RecentMember[]>([])
-  const [kpis, setKpis] = useState<PractitionerKpis | null>(null)
-  const [funnel, setFunnel] = useState<FunnelStep[]>([])
-  const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([])
-  const [stuck, setStuck] = useState<StuckRow[]>([])
-  const [dormant, setDormant] = useState<DormantRow[]>([])
+  const [kpiData, setKpiData] = useState<KpiResponse | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     async function fetchAll() {
+      setLoading(true)
       try {
+        const qs = selectedId ? `?practitionerId=${encodeURIComponent(selectedId)}` : ''
         const [statsRes, kpiRes] = await Promise.all([
-          fetch('/api/admin/stats'),
-          fetch('/api/admin/practitioner-kpis'),
+          fetch(`/api/admin/stats${qs}`),
+          fetch(`/api/admin/practitioner-kpis${qs}`),
         ])
         if (statsRes.ok) {
           const d = await statsRes.json()
           setStats(d.stats); setRecentBookings(d.recentBookings || []); setRecentMembers(d.recentMembers || [])
         }
         if (kpiRes.ok) {
-          const d = await kpiRes.json()
-          setKpis(d.kpis); setFunnel(d.funnel || []); setLeaderboard(d.leaderboard || [])
-          setStuck(d.atRisk?.stuck || []); setDormant(d.atRisk?.dormant || [])
+          const d = await kpiRes.json() as KpiResponse
+          setKpiData(d)
         }
       } catch (err) {
         console.error('Failed to fetch admin data:', err)
@@ -71,9 +79,16 @@ export default function AdminDashboard() {
       setLoading(false)
     }
     fetchAll()
-  }, [])
+  }, [selectedId])
 
-  if (loading) {
+  const onPickPractitioner = (id: string) => {
+    const params = new URLSearchParams(searchParams.toString())
+    if (id) params.set('practitionerId', id); else params.delete('practitionerId')
+    const qs = params.toString()
+    router.replace(qs ? `/?${qs}` : '/')
+  }
+
+  if (loading && !kpiData) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-gray-400 animate-spin" /></div>
   }
 
@@ -100,7 +115,7 @@ export default function AdminDashboard() {
     }
   }
 
-  const practitionerStatusDot = (status: LeaderboardRow['status']) => {
+  const practitionerStatusDot = (status: 'active' | 'quiet' | 'dormant') => {
     switch (status) {
       case 'active': return 'bg-emerald-500'
       case 'quiet': return 'bg-amber-500'
@@ -108,175 +123,267 @@ export default function AdminDashboard() {
     }
   }
 
-  const kpiCards = kpis ? [
-    { label: 'Total Practitioners', value: kpis.totalPractitioners, icon: Users, color: 'bg-blue-50 text-blue-600' },
-    { label: 'New This Week', value: kpis.newThisWeek, icon: TrendingUp, color: 'bg-emerald-50 text-emerald-600' },
-    { label: 'Active (30d)', value: kpis.activeLast30Days, icon: Activity, color: 'bg-violet-50 text-violet-600' },
-    { label: 'With Bookings', value: kpis.withAtLeastOneBooking, icon: CalendarCheck, color: 'bg-orange-50 text-orange-600' },
-    { label: 'Google Calendar', value: kpis.withGoogleCalendar, icon: Calendar, color: 'bg-teal-50 text-teal-600' },
-    { label: 'Avg Sessions / Pract.', value: kpis.avgSessionsPerPractitioner, icon: UserCheck, color: 'bg-indigo-50 text-indigo-600' },
-  ] : []
+  const practitioners = kpiData?.practitioners || []
+  const mode = kpiData?.mode || 'all'
 
-  const platformCards = [
-    { label: 'Members', value: stats?.members || 0, icon: Users, href: '/practitioners', color: 'bg-purple-50 text-purple-600' },
-    { label: 'Resources', value: stats?.resources || 0, icon: BookOpen, href: '/resources', color: 'bg-emerald-50 text-emerald-600' },
-    { label: 'Bookings', value: stats?.bookings || 0, icon: Calendar, href: '/practitioners', color: 'bg-orange-50 text-orange-600' },
-    { label: 'Shared Resources', value: stats?.sharedResources || 0, icon: Share2, href: '/resources', color: 'bg-teal-50 text-teal-600' },
-    { label: 'Responses', value: stats?.responses || 0, icon: FileText, href: '/resources', color: 'bg-indigo-50 text-indigo-600' },
-  ]
+  const funnelDescriptions: Record<string, string> = {
+    'Signed up': 'Created an account',
+    'Set availability': 'Configured their weekly working hours',
+    'Created first member': 'Added at least one patient to their list',
+    'First booking': 'Got at least one appointment booked',
+    'Completed session': 'Marked at least one session as done',
+  }
 
   return (
     <div>
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-        <p className="text-sm text-gray-500 mt-1">Bloomsline Admin Portal</p>
+      {/* Header with picker */}
+      <div className="flex items-start justify-between mb-8 gap-4 flex-wrap">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
+          <p className="text-sm text-gray-500 mt-1">Bloomsline Admin Portal</p>
+        </div>
+        <div className="relative">
+          <select
+            value={selectedId}
+            onChange={(e) => onPickPractitioner(e.target.value)}
+            className="appearance-none bg-white border border-gray-200 rounded-lg pl-3 pr-9 py-2 text-sm text-gray-900 hover:border-gray-300 focus:outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-100 min-w-[260px]"
+          >
+            <option value="">All practitioners ({practitioners.length})</option>
+            {practitioners.map(p => (
+              <option key={p.id} value={p.id}>
+                {p.name} — {p.email}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+        </div>
       </div>
 
-      {/* ── Practitioner KPIs ──────────────────────────────────────────── */}
-      <section className="mb-10">
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">Practitioner KPIs</h2>
-
-        <div className="grid grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
-          {kpiCards.map(card => (
-            <div key={card.label} className="bg-white rounded-xl border border-gray-200 p-5">
-              <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-3 ${card.color}`}>
-                <card.icon className="w-5 h-5" />
-              </div>
-              <p className="text-2xl font-bold text-gray-900">{card.value}</p>
-              <p className="text-xs text-gray-500">{card.label}</p>
+      {/* ── Single-practitioner mode ────────────────────────────────────────── */}
+      {mode === 'single' && kpiData?.mode === 'single' && (
+        <>
+          <section className="mb-10">
+            <div className="mb-4 flex items-center gap-3">
+              <span className={`w-2 h-2 rounded-full ${practitionerStatusDot(kpiData.practitioner.status)}`} />
+              <h2 className="text-sm font-semibold text-gray-700">{kpiData.practitioner.name}</h2>
+              <span className="text-sm text-gray-500">{kpiData.practitioner.email}</span>
+              <span className="text-xs text-gray-400 ml-auto">
+                Last sign-in {relativeTime(kpiData.practitioner.lastSignInAt)} · joined {new Date(kpiData.practitioner.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+              </span>
             </div>
-          ))}
-        </div>
 
-        {/* Activation funnel */}
-        <div className="bg-white rounded-xl border border-gray-200 p-5 mb-6">
-          <h3 className="font-semibold text-gray-900 mb-1">Activation Funnel</h3>
-          <p className="text-xs text-gray-500 mb-4">% of practitioners who have crossed each step</p>
-          <div className="space-y-3">
-            {funnel.map((step, i) => {
-              const description: Record<string, string> = {
-                'Signed up': 'Created an account',
-                'Set availability': 'Configured their weekly working hours',
-                'Created first member': 'Added at least one patient to their list',
-                'First booking': 'Got at least one appointment booked',
-                'Completed session': 'Marked at least one session as done',
-              }
-              const barColor =
-                i === 0 ? 'bg-blue-500' :
-                i === 1 ? 'bg-violet-500' :
-                i === 2 ? 'bg-teal-500' :
-                i === 3 ? 'bg-orange-500' :
-                'bg-emerald-500'
-              return (
-                <div key={step.label} className="flex items-center gap-3">
-                  <div className="w-56 shrink-0">
-                    <p className="text-sm font-medium text-gray-800">{step.label}</p>
-                    <p className="text-xs text-gray-500 leading-tight">{description[step.label] || ''}</p>
-                  </div>
-                  <div className="flex-1 h-6 bg-gray-100 rounded-md overflow-hidden">
-                    <div
-                      className={`h-full ${barColor} transition-all`}
-                      style={{ width: `${step.pct}%` }}
-                    />
-                  </div>
-                  <div className="w-24 shrink-0 text-right text-sm tabular-nums">
-                    <span className="font-semibold text-gray-900">{step.count}</span>
-                    <span className="text-gray-500"> · {step.pct}%</span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
+            <div className="grid grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+              <div className="bg-white rounded-xl border border-gray-200 p-5">
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center mb-3 bg-blue-50 text-blue-600"><UserCheck className="w-5 h-5" /></div>
+                <p className="text-2xl font-bold text-gray-900">{kpiData.kpis.sessions}</p>
+                <p className="text-xs text-gray-500">Sessions</p>
+              </div>
+              <div className="bg-white rounded-xl border border-gray-200 p-5">
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center mb-3 bg-purple-50 text-purple-600"><Users className="w-5 h-5" /></div>
+                <p className="text-2xl font-bold text-gray-900">{kpiData.kpis.members}</p>
+                <p className="text-xs text-gray-500">Members</p>
+              </div>
+              <div className="bg-white rounded-xl border border-gray-200 p-5">
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center mb-3 bg-orange-50 text-orange-600"><CalendarCheck className="w-5 h-5" /></div>
+                <p className="text-2xl font-bold text-gray-900">{kpiData.kpis.bookings}</p>
+                <p className="text-xs text-gray-500">Bookings</p>
+              </div>
+              <div className="bg-white rounded-xl border border-gray-200 p-5">
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center mb-3 bg-emerald-50 text-emerald-600"><BookOpen className="w-5 h-5" /></div>
+                <p className="text-2xl font-bold text-gray-900">{kpiData.kpis.resources}</p>
+                <p className="text-xs text-gray-500">Resources</p>
+              </div>
+              <div className="bg-white rounded-xl border border-gray-200 p-5">
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center mb-3 bg-teal-50 text-teal-600"><Calendar className="w-5 h-5" /></div>
+                <p className="text-2xl font-bold text-gray-900">{kpiData.kpis.hasCalendar ? 'Yes' : 'No'}</p>
+                <p className="text-xs text-gray-500">Google Calendar</p>
+              </div>
+              <div className="bg-white rounded-xl border border-gray-200 p-5">
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center mb-3 bg-violet-50 text-violet-600"><Activity className="w-5 h-5" /></div>
+                <p className="text-2xl font-bold text-gray-900">{relativeTime(kpiData.kpis.lastSignInAt)}</p>
+                <p className="text-xs text-gray-500">Last sign-in</p>
+              </div>
+            </div>
 
-        {/* Leaderboard + At-risk */}
-        <div className="grid grid-cols-2 gap-6">
-          <div className="bg-white rounded-xl border border-gray-200 p-5">
-            <h3 className="font-semibold text-gray-900 mb-1">Top Practitioners</h3>
-            <p className="text-xs text-gray-500 mb-4">Ranked by total sessions</p>
-            {leaderboard.length === 0 ? (
-              <p className="text-sm text-gray-400">No data yet</p>
-            ) : (
-              <div className="divide-y divide-gray-100">
-                {leaderboard.map((row, idx) => (
-                  <Link key={row.id} href={`/practitioners/${row.id}`} className="flex items-center gap-3 py-2.5 hover:bg-gray-50 -mx-2 px-2 rounded transition-colors">
-                    <span className="text-xs text-gray-400 w-5">{idx + 1}</span>
-                    <span className={`w-1.5 h-1.5 rounded-full ${practitionerStatusDot(row.status)}`} />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-gray-900 truncate">{row.name}</p>
-                      <p className="text-xs text-gray-500 truncate">{row.email}</p>
+            <div className="bg-white rounded-xl border border-gray-200 p-5">
+              <h3 className="font-semibold text-gray-900 mb-1">Onboarding Checklist</h3>
+              <p className="text-xs text-gray-500 mb-4">Which activation steps this practitioner has completed</p>
+              <div className="space-y-2.5">
+                {kpiData.funnel.map(step => (
+                  <div key={step.label} className="flex items-center gap-3">
+                    {step.completed ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+                    ) : (
+                      <Circle className="w-5 h-5 text-gray-300 shrink-0" />
+                    )}
+                    <div className="flex-1">
+                      <p className={`text-sm font-medium ${step.completed ? 'text-gray-900' : 'text-gray-500'}`}>{step.label}</p>
+                      <p className="text-xs text-gray-500 leading-tight">{funnelDescriptions[step.label] || ''}</p>
                     </div>
-                    <div className="text-xs text-gray-600 text-right shrink-0">
-                      <div><span className="font-semibold text-gray-900">{row.sessions}</span> sessions</div>
-                      <div className="text-gray-400">{row.members}m · {row.bookings}b · {relativeTime(row.lastSignInAt)}</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" />
-                  </Link>
+                  </div>
                 ))}
               </div>
-            )}
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* ── All-practitioners mode ──────────────────────────────────────────── */}
+      {mode === 'all' && kpiData?.mode === 'all' && (
+        <section className="mb-10">
+          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">Practitioner KPIs</h2>
+
+          <div className="grid grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+            {[
+              { label: 'Total Practitioners', value: kpiData.kpis.totalPractitioners, icon: Users, color: 'bg-blue-50 text-blue-600' },
+              { label: 'New This Week', value: kpiData.kpis.newThisWeek, icon: TrendingUp, color: 'bg-emerald-50 text-emerald-600' },
+              { label: 'Active (30d)', value: kpiData.kpis.activeLast30Days, icon: Activity, color: 'bg-violet-50 text-violet-600' },
+              { label: 'With Bookings', value: kpiData.kpis.withAtLeastOneBooking, icon: CalendarCheck, color: 'bg-orange-50 text-orange-600' },
+              { label: 'Google Calendar', value: kpiData.kpis.withGoogleCalendar, icon: Calendar, color: 'bg-teal-50 text-teal-600' },
+              { label: 'Avg Sessions / Pract.', value: kpiData.kpis.avgSessionsPerPractitioner, icon: UserCheck, color: 'bg-indigo-50 text-indigo-600' },
+            ].map(card => (
+              <div key={card.label} className="bg-white rounded-xl border border-gray-200 p-5">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-3 ${card.color}`}>
+                  <card.icon className="w-5 h-5" />
+                </div>
+                <p className="text-2xl font-bold text-gray-900">{card.value}</p>
+                <p className="text-xs text-gray-500">{card.label}</p>
+              </div>
+            ))}
           </div>
 
-          <div className="bg-white rounded-xl border border-gray-200 p-5">
-            <h3 className="font-semibold text-gray-900 mb-1">At-Risk</h3>
-            <p className="text-xs text-gray-500 mb-4">Stuck or going dormant — worth reaching out</p>
+          {/* Activation funnel */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5 mb-6">
+            <h3 className="font-semibold text-gray-900 mb-1">Activation Funnel</h3>
+            <p className="text-xs text-gray-500 mb-4">% of practitioners who have crossed each step</p>
+            <div className="space-y-3">
+              {kpiData.funnel.map((step, i) => {
+                const barColor =
+                  i === 0 ? 'bg-blue-500' :
+                  i === 1 ? 'bg-violet-500' :
+                  i === 2 ? 'bg-teal-500' :
+                  i === 3 ? 'bg-orange-500' :
+                  'bg-emerald-500'
+                return (
+                  <div key={step.label} className="flex items-center gap-3">
+                    <div className="w-56 shrink-0">
+                      <p className="text-sm font-medium text-gray-800">{step.label}</p>
+                      <p className="text-xs text-gray-500 leading-tight">{funnelDescriptions[step.label] || ''}</p>
+                    </div>
+                    <div className="flex-1 h-6 bg-gray-100 rounded-md overflow-hidden">
+                      <div className={`h-full ${barColor} transition-all`} style={{ width: `${step.pct}%` }} />
+                    </div>
+                    <div className="w-24 shrink-0 text-right text-sm tabular-nums">
+                      <span className="font-semibold text-gray-900">{step.count}</span>
+                      <span className="text-gray-500"> · {step.pct}%</span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
 
-            <div className="mb-5">
-              <div className="flex items-center gap-1.5 mb-2">
-                <AlertCircle className="w-3.5 h-3.5 text-orange-500" />
-                <p className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Stuck on onboarding</p>
-                <span className="text-xs text-gray-400">({stuck.length})</span>
-              </div>
-              {stuck.length === 0 ? (
-                <p className="text-xs text-gray-400 pl-5">None — everyone signed up &gt;7d ago has booked at least once</p>
+          {/* Leaderboard + At-risk */}
+          <div className="grid grid-cols-2 gap-6">
+            <div className="bg-white rounded-xl border border-gray-200 p-5">
+              <h3 className="font-semibold text-gray-900 mb-1">Top Practitioners</h3>
+              <p className="text-xs text-gray-500 mb-4">Ranked by total sessions</p>
+              {kpiData.leaderboard.length === 0 ? (
+                <p className="text-sm text-gray-400">No data yet</p>
               ) : (
-                <div className="space-y-1.5">
-                  {stuck.slice(0, 5).map(row => (
-                    <Link key={row.id} href={`/practitioners/${row.id}`} className="flex items-center justify-between py-1 hover:bg-gray-50 -mx-2 px-2 rounded transition-colors">
-                      <div className="min-w-0">
-                        <p className="text-sm text-gray-900 truncate">{row.name}</p>
+                <div className="divide-y divide-gray-100">
+                  {kpiData.leaderboard.map((row, idx) => (
+                    <button
+                      key={row.id}
+                      onClick={() => onPickPractitioner(row.id)}
+                      className="w-full flex items-center gap-3 py-2.5 hover:bg-gray-50 -mx-2 px-2 rounded transition-colors text-left"
+                    >
+                      <span className="text-xs text-gray-400 w-5">{idx + 1}</span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${practitionerStatusDot(row.status)}`} />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate">{row.name}</p>
                         <p className="text-xs text-gray-500 truncate">{row.email}</p>
                       </div>
-                      <p className="text-xs text-orange-600 shrink-0 ml-2">{row.daysSinceSignup}d, no bookings</p>
-                    </Link>
+                      <div className="text-xs text-gray-600 text-right shrink-0">
+                        <div><span className="font-semibold text-gray-900">{row.sessions}</span> sessions</div>
+                        <div className="text-gray-400">{row.members}m · {row.bookings}b · {relativeTime(row.lastSignInAt)}</div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" />
+                    </button>
                   ))}
                 </div>
               )}
             </div>
 
-            <div>
-              <div className="flex items-center gap-1.5 mb-2">
-                <Clock className="w-3.5 h-3.5 text-red-500" />
-                <p className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Going dormant</p>
-                <span className="text-xs text-gray-400">({dormant.length})</span>
-              </div>
-              {dormant.length === 0 ? (
-                <p className="text-xs text-gray-400 pl-5">None — everyone with ≥3 sessions has signed in within 14 days</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {dormant.slice(0, 5).map(row => (
-                    <Link key={row.id} href={`/practitioners/${row.id}`} className="flex items-center justify-between py-1 hover:bg-gray-50 -mx-2 px-2 rounded transition-colors">
-                      <div className="min-w-0">
-                        <p className="text-sm text-gray-900 truncate">{row.name}</p>
-                        <p className="text-xs text-gray-500 truncate">{row.sessions} sessions</p>
-                      </div>
-                      <p className="text-xs text-red-600 shrink-0 ml-2">
-                        {row.daysSinceSignIn != null ? `${row.daysSinceSignIn}d quiet` : 'never signed in'}
-                      </p>
-                    </Link>
-                  ))}
+            <div className="bg-white rounded-xl border border-gray-200 p-5">
+              <h3 className="font-semibold text-gray-900 mb-1">At-Risk</h3>
+              <p className="text-xs text-gray-500 mb-4">Stuck or going dormant — worth reaching out</p>
+
+              <div className="mb-5">
+                <div className="flex items-center gap-1.5 mb-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-orange-500" />
+                  <p className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Stuck on onboarding</p>
+                  <span className="text-xs text-gray-400">({kpiData.atRisk.stuck.length})</span>
                 </div>
-              )}
+                {kpiData.atRisk.stuck.length === 0 ? (
+                  <p className="text-xs text-gray-400 pl-5">None — everyone signed up &gt;7d ago has booked at least once</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {kpiData.atRisk.stuck.slice(0, 5).map(row => (
+                      <button key={row.id} onClick={() => onPickPractitioner(row.id)} className="w-full flex items-center justify-between py-1 hover:bg-gray-50 -mx-2 px-2 rounded transition-colors text-left">
+                        <div className="min-w-0">
+                          <p className="text-sm text-gray-900 truncate">{row.name}</p>
+                          <p className="text-xs text-gray-500 truncate">{row.email}</p>
+                        </div>
+                        <p className="text-xs text-orange-600 shrink-0 ml-2">{row.daysSinceSignup}d, no bookings</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="flex items-center gap-1.5 mb-2">
+                  <Clock className="w-3.5 h-3.5 text-red-500" />
+                  <p className="text-xs font-semibold text-gray-700 uppercase tracking-wider">Going dormant</p>
+                  <span className="text-xs text-gray-400">({kpiData.atRisk.dormant.length})</span>
+                </div>
+                {kpiData.atRisk.dormant.length === 0 ? (
+                  <p className="text-xs text-gray-400 pl-5">None — everyone with ≥3 sessions has signed in within 14 days</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {kpiData.atRisk.dormant.slice(0, 5).map(row => (
+                      <button key={row.id} onClick={() => onPickPractitioner(row.id)} className="w-full flex items-center justify-between py-1 hover:bg-gray-50 -mx-2 px-2 rounded transition-colors text-left">
+                        <div className="min-w-0">
+                          <p className="text-sm text-gray-900 truncate">{row.name}</p>
+                          <p className="text-xs text-gray-500 truncate">{row.sessions} sessions</p>
+                        </div>
+                        <p className="text-xs text-red-600 shrink-0 ml-2">
+                          {row.daysSinceSignIn != null ? `${row.daysSinceSignIn}d quiet` : 'never signed in'}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* ── Platform stats (legacy summary cards) ──────────────────────── */}
+      {/* ── Platform stats ─────────────────────────────────────────────────── */}
       <section className="mb-10">
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">Platform Totals</h2>
+        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">
+          {mode === 'single' ? 'This practitioner — totals' : 'Platform Totals'}
+        </h2>
         <div className="grid grid-cols-3 lg:grid-cols-5 gap-4">
-          {platformCards.map(card => (
+          {[
+            { label: 'Members', value: stats?.members || 0, icon: Users, href: '/practitioners', color: 'bg-purple-50 text-purple-600' },
+            { label: 'Resources', value: stats?.resources || 0, icon: BookOpen, href: '/resources', color: 'bg-emerald-50 text-emerald-600' },
+            { label: 'Bookings', value: stats?.bookings || 0, icon: Calendar, href: '/practitioners', color: 'bg-orange-50 text-orange-600' },
+            { label: 'Shared Resources', value: stats?.sharedResources || 0, icon: Share2, href: '/resources', color: 'bg-teal-50 text-teal-600' },
+            { label: 'Responses', value: stats?.responses || 0, icon: FileText, href: '/resources', color: 'bg-indigo-50 text-indigo-600' },
+          ].map(card => (
             <Link key={card.label} href={card.href}>
               <div className="bg-white rounded-xl border border-gray-200 p-5 hover:shadow-md transition-shadow">
                 <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-3 ${card.color}`}>
@@ -290,7 +397,7 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {/* ── Recent activity ────────────────────────────────────────────── */}
+      {/* ── Recent activity ────────────────────────────────────────────────── */}
       <section className="mb-10">
         <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">Recent Activity</h2>
         <div className="grid grid-cols-2 gap-6">
@@ -338,7 +445,7 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {/* ── Quick actions ──────────────────────────────────────────────── */}
+      {/* ── Quick actions ──────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-4">
         <Link href="/invites">
           <div className="bg-white rounded-xl border border-gray-200 p-5 hover:shadow-md transition-shadow flex items-center gap-4">

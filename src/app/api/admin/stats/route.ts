@@ -1,7 +1,7 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server-client'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const supabase = createAdminClient()
 
@@ -11,7 +11,13 @@ export async function GET() {
       .select('id')
       .eq('user_type', 'mentor')
       .eq('is_demo', false)
-    const realIds = (realPractRows || []).map(r => r.id)
+    const allRealIds = (realPractRows || []).map(r => r.id)
+
+    // If the picker is set to a specific practitioner, scope every count
+    // to just them. Falls back to the full set when the param is missing
+    // or the id isn't one of the real practitioners.
+    const selected = request.nextUrl.searchParams.get('practitionerId')
+    const realIds = selected && allRealIds.includes(selected) ? [selected] : allRealIds
 
     // No real practitioners — return all zeros without firing the remaining queries.
     if (realIds.length === 0) {
