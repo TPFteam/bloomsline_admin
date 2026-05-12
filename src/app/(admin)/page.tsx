@@ -6,6 +6,7 @@ import {
   Users, BookOpen, Mail, FolderOpen, Calendar, Share2, FileText, Loader2,
   TrendingUp, UserCheck, CalendarCheck, Activity, ChevronRight, AlertCircle, Clock,
   CheckCircle2, Circle, ChevronDown, Zap, Repeat, MessageSquare, Heart, Target,
+  XCircle, Gauge, Layers,
 } from 'lucide-react'
 import Link from 'next/link'
 
@@ -44,6 +45,9 @@ interface FunnelStepSingle { label: string; completed: boolean }
 // Business Health (Tier-1) shapes
 interface ConversionStat { completed: number; total: number; pct: number | null }
 interface ResponseStat   { responses: number; shares: number; pct: number | null }
+interface CancellationStat { cancelled: number; noShow: number; total: number; cancelledPct: number | null; noShowPct: number | null }
+interface FunnelTimingAll { label: string; medianDays: number | null; sampleSize: number }
+interface FunnelTimingSingle { label: string; days: number | null }
 interface BusinessHealthAll {
   timeToFirstBookingMedian: { days: number | null; sampleSize: number }
   weeklyActivePractitioners: { count: number; total: number; pct: number }
@@ -51,11 +55,21 @@ interface BusinessHealthAll {
   patientsPerActivePractitioner: { mean: number; median: number; activeCount: number }
   resourceResponseRate: ResponseStat
   retention30d: { cohortSize: number; stillActive: number; pct: number | null }
+  // Tier 2
+  funnelTimings: FunnelTimingAll[]
+  cancellationStats: CancellationStat
+  sessionsPerActiveWeekly: { perPractitioner: number; totalLast7d: number; activePractitioners: number }
+  resourcesPerPatient: { median: number; mean: number; patients: number }
 }
 interface BusinessHealthSingle {
   timeToFirstBookingDays: number | null
   bookingToSessionConversion: ConversionStat
   resourceResponseRate: ResponseStat
+  // Tier 2
+  cancellationStats: CancellationStat
+  funnelTimings: FunnelTimingSingle[]
+  sessionsLast7d: number
+  resourcesPerPatientMedian: number
 }
 
 type KpiResponse =
@@ -244,6 +258,34 @@ export default function AdminDashboard() {
               accent={`${kpiData.businessHealth.retention30d.stillActive} still active`}
               hint="Practitioners from 30d+ ago who used Bloomsline this week"
             />
+            <BhCard
+              icon={XCircle}
+              color="bg-red-50 text-red-600"
+              label="Cancellation rate"
+              sublabel={`last 30d · n=${kpiData.businessHealth.cancellationStats.total}`}
+              value={kpiData.businessHealth.cancellationStats.cancelledPct != null
+                ? `${kpiData.businessHealth.cancellationStats.cancelledPct}%`
+                : '—'}
+              accent={`${kpiData.businessHealth.cancellationStats.noShowPct ?? 0}% no-show`}
+              hint="Past bookings cancelled by either side"
+            />
+            <BhCard
+              icon={Gauge}
+              color="bg-orange-50 text-orange-600"
+              label="Sessions / active / week"
+              sublabel={`${kpiData.businessHealth.sessionsPerActiveWeekly.totalLast7d} total · ${kpiData.businessHealth.sessionsPerActiveWeekly.activePractitioners} active`}
+              value={`${kpiData.businessHealth.sessionsPerActiveWeekly.perPractitioner}`}
+              hint="Volume an active practitioner runs per week"
+            />
+            <BhCard
+              icon={Layers}
+              color="bg-cyan-50 text-cyan-600"
+              label="Resources / patient"
+              sublabel={`median · patients: ${kpiData.businessHealth.resourcesPerPatient.patients}`}
+              value={`${kpiData.businessHealth.resourcesPerPatient.median}`}
+              accent={`mean ${kpiData.businessHealth.resourcesPerPatient.mean}`}
+              hint="Between-session content depth per patient"
+            />
           </div>
         </section>
       )}
@@ -253,7 +295,7 @@ export default function AdminDashboard() {
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-1">Business Health</h2>
           <p className="text-xs text-gray-400 mb-4">Activation speed, delivery reliability, and patient engagement for this practitioner</p>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-3 lg:grid-cols-4 gap-4">
             <BhCard
               icon={Zap}
               color="bg-amber-50 text-amber-600"
@@ -285,6 +327,33 @@ export default function AdminDashboard() {
                 : '—'}
               accent={`${kpiData.businessHealth.resourceResponseRate.responses} / ${kpiData.businessHealth.resourceResponseRate.shares}`}
               hint="How often their patients respond"
+            />
+            <BhCard
+              icon={XCircle}
+              color="bg-red-50 text-red-600"
+              label="Cancellation rate"
+              sublabel={`last 30d · n=${kpiData.businessHealth.cancellationStats.total}`}
+              value={kpiData.businessHealth.cancellationStats.cancelledPct != null
+                ? `${kpiData.businessHealth.cancellationStats.cancelledPct}%`
+                : '—'}
+              accent={`${kpiData.businessHealth.cancellationStats.noShowPct ?? 0}% no-show`}
+              hint="Their past bookings cancelled by either side"
+            />
+            <BhCard
+              icon={Gauge}
+              color="bg-orange-50 text-orange-600"
+              label="Sessions this week"
+              sublabel="last 7 days · completed"
+              value={`${kpiData.businessHealth.sessionsLast7d}`}
+              hint="Volume they ran recently"
+            />
+            <BhCard
+              icon={Layers}
+              color="bg-cyan-50 text-cyan-600"
+              label="Resources / patient"
+              sublabel="median across their patients"
+              value={`${kpiData.businessHealth.resourcesPerPatientMedian}`}
+              hint="Async content depth per patient"
             />
           </div>
         </section>
@@ -338,21 +407,28 @@ export default function AdminDashboard() {
 
             <div className="bg-white rounded-xl border border-gray-200 p-5">
               <h3 className="font-semibold text-gray-900 mb-1">Onboarding Checklist</h3>
-              <p className="text-xs text-gray-500 mb-4">Which activation steps this practitioner has completed</p>
+              <p className="text-xs text-gray-500 mb-4">Which activation steps this practitioner completed, and how long it took</p>
               <div className="space-y-2.5">
-                {kpiData.funnel.map(step => (
-                  <div key={step.label} className="flex items-center gap-3">
-                    {step.completed ? (
-                      <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
-                    ) : (
-                      <Circle className="w-5 h-5 text-gray-300 shrink-0" />
-                    )}
-                    <div className="flex-1">
-                      <p className={`text-sm font-medium ${step.completed ? 'text-gray-900' : 'text-gray-500'}`}>{step.label}</p>
-                      <p className="text-xs text-gray-500 leading-tight">{funnelDescriptions[step.label] || ''}</p>
+                {kpiData.funnel.map((step, i) => {
+                  // funnelTimings has the non-signup 4 steps; first row never has a timing.
+                  const timing = i === 0 ? null : kpiData.businessHealth.funnelTimings[i - 1]
+                  return (
+                    <div key={step.label} className="flex items-center gap-3">
+                      {step.completed ? (
+                        <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+                      ) : (
+                        <Circle className="w-5 h-5 text-gray-300 shrink-0" />
+                      )}
+                      <div className="flex-1">
+                        <p className={`text-sm font-medium ${step.completed ? 'text-gray-900' : 'text-gray-500'}`}>{step.label}</p>
+                        <p className="text-xs text-gray-500 leading-tight">{funnelDescriptions[step.label] || ''}</p>
+                      </div>
+                      {timing && step.completed && timing.days != null && (
+                        <span className="text-xs text-gray-500 tabular-nums shrink-0">{timing.days}d after signup</span>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           </section>
@@ -386,7 +462,7 @@ export default function AdminDashboard() {
           {/* Activation funnel */}
           <div className="bg-white rounded-xl border border-gray-200 p-5 mb-6">
             <h3 className="font-semibold text-gray-900 mb-1">Activation Funnel</h3>
-            <p className="text-xs text-gray-500 mb-4">% of practitioners who have crossed each step</p>
+            <p className="text-xs text-gray-500 mb-4">% of practitioners who have crossed each step (with median time from signup)</p>
             <div className="space-y-3">
               {kpiData.funnel.map((step, i) => {
                 const barColor =
@@ -395,6 +471,10 @@ export default function AdminDashboard() {
                   i === 2 ? 'bg-teal-500' :
                   i === 3 ? 'bg-orange-500' :
                   'bg-emerald-500'
+                // funnelTimings has only the non-signup steps (4 of 5), so
+                // shift the index by one when looking up timing for steps
+                // 1..4. The "Signed up" row never has a timing.
+                const timing = i === 0 ? null : kpiData.businessHealth.funnelTimings[i - 1]
                 return (
                   <div key={step.label} className="flex items-center gap-3">
                     <div className="w-56 shrink-0">
@@ -407,6 +487,9 @@ export default function AdminDashboard() {
                     <div className="w-24 shrink-0 text-right text-sm tabular-nums">
                       <span className="font-semibold text-gray-900">{step.count}</span>
                       <span className="text-gray-500"> · {step.pct}%</span>
+                    </div>
+                    <div className="w-20 shrink-0 text-right text-xs text-gray-500 tabular-nums">
+                      {timing?.medianDays != null ? `${timing.medianDays}d` : <span className="text-gray-300">—</span>}
                     </div>
                   </div>
                 )

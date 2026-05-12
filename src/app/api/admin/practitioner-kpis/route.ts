@@ -29,8 +29,8 @@ export async function GET(request: NextRequest) {
       supabase.from('users').select('id, full_name, email, created_at').eq('user_type', 'mentor').eq('is_demo', false),
       supabase.from('sessions').select('id, practitioner_id, status, created_at, scheduled_at'),
       supabase.from('bookings').select('id, practitioner_id, member_id, created_at, status, start_time'),
-      supabase.from('members').select('id, practitioner_id'),
-      supabase.from('availability_schedules').select('user_id'),
+      supabase.from('members').select('id, practitioner_id, created_at'),
+      supabase.from('availability_schedules').select('user_id, created_at'),
       supabase.from('calendar_connections').select('user_id, sync_status'),
       supabase.from('resources').select('id, practitioner_id'),
       supabase.from('member_shared_resources').select('id, practitioner_id, member_id, created_at'),
@@ -96,6 +96,49 @@ export async function GET(request: NextRequest) {
       return { responses: responses.length, shares: shares.length, pct: Math.round((responses.length / shares.length) * 100) }
     }
 
+    // ── Tier-2 helpers ──────────────────────────────────────────────
+
+    // Cancellation + no-show breakdown over last 30 days, denominator =
+    // bookings whose scheduled start has passed in the window.
+    const cancellationFor = (filterPid?: string) => {
+      const windowStart = now - 30 * day
+      const relevant = bookingsAll.filter(b => {
+        if (filterPid && b.practitioner_id !== filterPid) return false
+        const t = new Date(b.start_time).getTime()
+        return t >= windowStart && t < now
+      })
+      const cancelled = relevant.filter(b => b.status === 'cancelled').length
+      const noShow = relevant.filter(b => b.status === 'no_show').length
+      return {
+        cancelled,
+        noShow,
+        total: relevant.length,
+        cancelledPct: relevant.length > 0 ? Math.round((cancelled / relevant.length) * 100) : null as number | null,
+        noShowPct: relevant.length > 0 ? Math.round((noShow / relevant.length) * 100) : null as number | null,
+      }
+    }
+
+    // Days from signup to the first time each funnel step was crossed,
+    // anchored on signup so the steps don't have to be sequential. Returns
+    // an array of medians (one per step) computed across practitioners.
+    const firstTimestampFor = (pid: string, signupIso: string, kind: 'availability' | 'member' | 'booking' | 'completed_session'): number | null => {
+      const signupMs = new Date(signupIso).getTime()
+      let candidates: number[] = []
+      if (kind === 'availability') {
+        candidates = schedulesAll.filter(s => s.user_id === pid).map(s => new Date((s as { created_at: string }).created_at).getTime())
+      } else if (kind === 'member') {
+        candidates = membersAll.filter(m => m.practitioner_id === pid).map(m => new Date((m as { created_at: string }).created_at).getTime())
+      } else if (kind === 'booking') {
+        candidates = bookingsAll.filter(b => b.practitioner_id === pid).map(b => new Date(b.created_at).getTime())
+      } else if (kind === 'completed_session') {
+        candidates = sessionsAll.filter(s => s.practitioner_id === pid && s.status === 'completed').map(s => new Date(s.created_at).getTime())
+      }
+      candidates = candidates.filter(t => t > 0 && t >= signupMs)
+      if (candidates.length === 0) return null
+      const first = Math.min(...candidates)
+      return Math.max(0, Math.round((first - signupMs) / day))
+    }
+
     // Index auth users by id for last_sign_in_at lookup
     const authById = new Map<string, { last_sign_in_at: string | null }>()
     for (const u of authUsersAll) authById.set(u.id, { last_sign_in_at: u.last_sign_in_at || null })
@@ -153,6 +196,23 @@ export async function GET(request: NextRequest) {
           timeToFirstBookingDays: ttfbDays(p.id, p.created_at),
           bookingToSessionConversion: conversionFor(p.id),
           resourceResponseRate: responseRateFor(p.id),
+          // Tier-2 additions
+          cancellationStats: cancellationFor(p.id),
+          funnelTimings: [
+            { label: 'Set availability', days: firstTimestampFor(p.id, p.created_at, 'availability') },
+            { label: 'Created first member', days: firstTimestampFor(p.id, p.created_at, 'member') },
+            { label: 'First booking', days: firstTimestampFor(p.id, p.created_at, 'booking') },
+            { label: 'Completed session', days: firstTimestampFor(p.id, p.created_at, 'completed_session') },
+          ],
+          sessionsLast7d: sessions.filter(s => new Date(s.created_at).getTime() >= now - 7 * day && s.status === 'completed').length,
+          resourcesPerPatientMedian: (() => {
+            const byMember = new Map<string, number>()
+            for (const s of sharesAll.filter(s => s.practitioner_id === practitionerId)) {
+              byMember.set(s.member_id, (byMember.get(s.member_id) || 0) + 1)
+            }
+            const counts = [...byMember.values()]
+            return median(counts) ?? 0
+          })(),
         },
       })
     }
@@ -321,6 +381,41 @@ export async function GET(request: NextRequest) {
       pct: cohort.length > 0 ? Math.round((cohortActive.length / cohort.length) * 100) : null as number | null,
     }
 
+    // ── Tier-2 aggregates ───────────────────────────────────────────
+
+    // Funnel time-per-step: median days from signup to first occurrence
+    // of each step, across practitioners who completed that step.
+    const stepKinds: Array<['availability' | 'member' | 'booking' | 'completed_session', string]> = [
+      ['availability', 'Set availability'],
+      ['member', 'Created first member'],
+      ['booking', 'First booking'],
+      ['completed_session', 'Completed session'],
+    ]
+    const funnelTimings = stepKinds.map(([kind, label]) => {
+      const days = practitioners
+        .map(p => firstTimestampFor(p.id, p.created_at, kind))
+        .filter((d): d is number => d !== null)
+      return { label, medianDays: median(days), sampleSize: days.length }
+    })
+
+    // Cancellation + no-show breakdown, last 30d
+    const cancellationStats = cancellationFor()
+
+    // Sessions per active practitioner per week (last 7d completed)
+    const sessionsLast7d = sessions.filter(s => new Date(s.created_at).getTime() >= now - 7 * day && s.status === 'completed').length
+    const sessionsPerActiveWeekly = wapCount > 0
+      ? Math.round((sessionsLast7d / wapCount) * 10) / 10
+      : 0
+
+    // Resources per patient — median count of shares per member (real practitioners only)
+    const sharesPerMember = new Map<string, number>()
+    for (const s of sharesAll) sharesPerMember.set(s.member_id, (sharesPerMember.get(s.member_id) || 0) + 1)
+    const sharesValues = [...sharesPerMember.values()]
+    const resourcesPerPatientMedian = median(sharesValues) ?? 0
+    const resourcesPerPatientMean = sharesValues.length
+      ? Math.round((sharesValues.reduce((a, b) => a + b, 0) / sharesValues.length) * 10) / 10
+      : 0
+
     const businessHealth = {
       timeToFirstBookingMedian: { days: ttfbMedian, sampleSize: ttfbValues.length },
       weeklyActivePractitioners: { count: wapCount, total: wapTotal, pct: wapTotal > 0 ? Math.round((wapCount / wapTotal) * 100) : 0 },
@@ -328,6 +423,11 @@ export async function GET(request: NextRequest) {
       patientsPerActivePractitioner: { mean: patientsMean, median: patientsMedian, activeCount: activeIds.size },
       resourceResponseRate: responseRate,
       retention30d,
+      // Tier-2
+      funnelTimings,
+      cancellationStats,
+      sessionsPerActiveWeekly: { perPractitioner: sessionsPerActiveWeekly, totalLast7d: sessionsLast7d, activePractitioners: wapCount },
+      resourcesPerPatient: { median: resourcesPerPatientMedian, mean: resourcesPerPatientMean, patients: sharesValues.length },
     }
 
     return NextResponse.json({
