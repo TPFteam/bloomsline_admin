@@ -152,23 +152,40 @@ export default function AdminDashboard() {
         <div className="bg-white rounded-xl border border-gray-200 p-5 mb-6">
           <h3 className="font-semibold text-gray-900 mb-1">Activation Funnel</h3>
           <p className="text-xs text-gray-500 mb-4">% of practitioners who have crossed each step</p>
-          <div className="space-y-2.5">
-            {funnel.map((step, i) => (
-              <div key={step.label} className="flex items-center gap-3">
-                <div className="w-44 text-sm text-gray-700 shrink-0">{step.label}</div>
-                <div className="flex-1 h-7 bg-gray-100 rounded-md overflow-hidden relative">
-                  <div
-                    className={`h-full ${i === 0 ? 'bg-blue-500' : i === 1 ? 'bg-violet-500' : i === 2 ? 'bg-teal-500' : i === 3 ? 'bg-orange-500' : 'bg-emerald-500'} transition-all`}
-                    style={{ width: `${step.pct}%` }}
-                  />
-                  <div className="absolute inset-0 flex items-center px-3">
-                    <span className="text-xs font-medium text-white mix-blend-difference">
-                      {step.count} · {step.pct}%
-                    </span>
+          <div className="space-y-3">
+            {funnel.map((step, i) => {
+              const description: Record<string, string> = {
+                'Signed up': 'Created an account',
+                'Set availability': 'Configured their weekly working hours',
+                'Created first member': 'Added at least one patient to their list',
+                'First booking': 'Got at least one appointment booked',
+                'Completed session': 'Marked at least one session as done',
+              }
+              const barColor =
+                i === 0 ? 'bg-blue-500' :
+                i === 1 ? 'bg-violet-500' :
+                i === 2 ? 'bg-teal-500' :
+                i === 3 ? 'bg-orange-500' :
+                'bg-emerald-500'
+              return (
+                <div key={step.label} className="flex items-center gap-3">
+                  <div className="w-56 shrink-0">
+                    <p className="text-sm font-medium text-gray-800">{step.label}</p>
+                    <p className="text-xs text-gray-500 leading-tight">{description[step.label] || ''}</p>
+                  </div>
+                  <div className="flex-1 h-6 bg-gray-100 rounded-md overflow-hidden">
+                    <div
+                      className={`h-full ${barColor} transition-all`}
+                      style={{ width: `${step.pct}%` }}
+                    />
+                  </div>
+                  <div className="w-24 shrink-0 text-right text-sm tabular-nums">
+                    <span className="font-semibold text-gray-900">{step.count}</span>
+                    <span className="text-gray-500"> · {step.pct}%</span>
                   </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
 
