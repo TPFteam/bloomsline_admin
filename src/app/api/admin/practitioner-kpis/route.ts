@@ -430,10 +430,112 @@ export async function GET(request: NextRequest) {
       resourcesPerPatient: { median: resourcesPerPatientMedian, mean: resourcesPerPatientMean, patients: sharesValues.length },
     }
 
+    // ── Tier-3: time-series & cohort retention ──────────────────────
+
+    // Helpers
+    const startOfWeekMs = (ms: number): number => {
+      const d = new Date(ms)
+      // Roll back to most-recent Monday at 00:00 UTC for stable buckets.
+      const dow = d.getUTCDay() // 0=Sun..6=Sat
+      const offset = dow === 0 ? 6 : dow - 1
+      d.setUTCDate(d.getUTCDate() - offset)
+      d.setUTCHours(0, 0, 0, 0)
+      return d.getTime()
+    }
+    const startOfMonthMs = (ms: number): number => {
+      const d = new Date(ms)
+      d.setUTCDate(1)
+      d.setUTCHours(0, 0, 0, 0)
+      return d.getTime()
+    }
+
+    // Last 12 weekly buckets, oldest → newest.
+    const weekBuckets: number[] = []
+    const thisWeekStart = startOfWeekMs(now)
+    for (let i = 11; i >= 0; i--) {
+      weekBuckets.push(thisWeekStart - i * 7 * day)
+    }
+    const weekKey = (ms: number) => startOfWeekMs(ms)
+
+    const weeklySignups = weekBuckets.map(weekStart => ({
+      weekStart: new Date(weekStart).toISOString(),
+      count: practitioners.filter(p => weekKey(new Date(p.created_at).getTime()) === weekStart).length,
+    }))
+
+    const weeklySessions = weekBuckets.map(weekStart => ({
+      weekStart: new Date(weekStart).toISOString(),
+      count: sessions.filter(s => s.status === 'completed' && weekKey(new Date(s.created_at).getTime()) === weekStart).length,
+    }))
+
+    // Cohort retention matrix: rows = signup month, cols = months-since-signup (0..5)
+    // Cell value = % of cohort active in that month (had at least one session, booking, or sign-in).
+    const monthsBack = 6
+    const thisMonthStart = startOfMonthMs(now)
+    const cohortBuckets: number[] = []
+    for (let i = monthsBack - 1; i >= 0; i--) {
+      // Roll back i months
+      const d = new Date(thisMonthStart)
+      d.setUTCMonth(d.getUTCMonth() - i)
+      cohortBuckets.push(d.getTime())
+    }
+
+    // Pre-compute per-practitioner activity months (set of monthStart ms)
+    const activityMonths = new Map<string, Set<number>>()
+    const recordActivity = (pid: string, isoOrMs: string | number | null) => {
+      if (!isoOrMs) return
+      const ms = typeof isoOrMs === 'number' ? isoOrMs : new Date(isoOrMs).getTime()
+      const m = startOfMonthMs(ms)
+      if (!activityMonths.has(pid)) activityMonths.set(pid, new Set())
+      activityMonths.get(pid)!.add(m)
+    }
+    for (const s of sessions) recordActivity(s.practitioner_id, s.created_at)
+    for (const b of bookings) recordActivity(b.practitioner_id, b.created_at)
+    for (const u of authUsers) recordActivity(u.id, u.last_sign_in_at || null)
+
+    const cohortRetention = cohortBuckets.map((cohortStart, idx) => {
+      const cohortEnd = (() => {
+        const d = new Date(cohortStart)
+        d.setUTCMonth(d.getUTCMonth() + 1)
+        return d.getTime()
+      })()
+      const members = practitioners.filter(p => {
+        const t = new Date(p.created_at).getTime()
+        return t >= cohortStart && t < cohortEnd
+      })
+      const monthsAvailable = monthsBack - 1 - idx + 1 // how many subsequent months we can measure
+      const retention: Array<number | null> = []
+      for (let m = 0; m < monthsBack; m++) {
+        if (m >= monthsAvailable) {
+          retention.push(null)
+          continue
+        }
+        if (members.length === 0) {
+          retention.push(null)
+          continue
+        }
+        const targetMonthStart = (() => {
+          const d = new Date(cohortStart)
+          d.setUTCMonth(d.getUTCMonth() + m)
+          return d.getTime()
+        })()
+        const activeInMonth = members.filter(p => activityMonths.get(p.id)?.has(targetMonthStart)).length
+        retention.push(Math.round((activeInMonth / members.length) * 100))
+      }
+      const monthLabel = new Date(cohortStart).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })
+      return { cohortStart: new Date(cohortStart).toISOString(), label: monthLabel, size: members.length, retention }
+    })
+
+    const growth = {
+      weeklySignups,
+      weeklySessions,
+      cohortRetention,
+    }
+
     return NextResponse.json({
       mode: 'all',
       practitioners: practitionersList,
       businessHealth,
+      growth,
       kpis,
       funnel,
       leaderboard,

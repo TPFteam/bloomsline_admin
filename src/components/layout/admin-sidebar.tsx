@@ -2,13 +2,16 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Home, Users, BookOpen, Mail, FolderOpen, Settings, LogOut } from 'lucide-react'
+import { Home, Activity, Users, UserPlus, Smartphone, BookOpen, Mail, FolderOpen, Settings, LogOut } from 'lucide-react'
 import { createClient } from '@/lib/supabase/browser-client'
 import { useRouter } from 'next/navigation'
 
 const navItems = [
-  { href: '/', icon: Home, label: 'Dashboard' },
+  { href: '/', icon: Home, label: 'Business' },
+  { href: '/users', icon: Activity, label: 'User Insights' },
   { href: '/practitioners', icon: Users, label: 'Practitioners' },
+  { href: '/members', icon: UserPlus, label: 'Members' },
+  { href: '/mobile-config', icon: Smartphone, label: 'Mobile Config' },
   { href: '/dataroom', icon: FolderOpen, label: 'Dataroom' },
   { href: '/settings', icon: Settings, label: 'Settings' },
 ]
@@ -34,8 +37,10 @@ export function AdminSidebar() {
       {/* Nav */}
       <nav className="flex-1 px-3 py-4 space-y-1">
         {navItems.map((item) => {
-          const isActive = item.href === '/'
-            ? pathname === '/'
+          // Top-level routes match exactly; section roots match prefixes.
+          const exactMatch = item.href === '/' || item.href === '/users'
+          const isActive = exactMatch
+            ? pathname === item.href
             : pathname.startsWith(item.href)
           return (
             <Link
