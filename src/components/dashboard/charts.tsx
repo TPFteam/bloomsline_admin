@@ -1,52 +1,56 @@
 'use client'
 
 /**
- * Tiny inline-SVG charts for the Business dashboard. Pure presentational
- * components — they accept raw arrays and draw bars / lines / matrices.
- * No chart library, no client-state, no event handlers.
+ * Tiny SVG-with-HTML-overlay charts for the Business dashboard.
+ *
+ * Shapes (bars, line, fill) draw in SVG with `preserveAspectRatio="none"`
+ * so they always fill the container width. Text labels (value above the
+ * shape, x-axis label below) render as plain HTML in a flex row aligned
+ * with the same grid, so they never get stretched by the SVG.
  */
 
 import { useMemo } from 'react'
 
+interface DataPoint { label: string; value: number }
+
 // ── Bar chart ────────────────────────────────────────────────────────
 export function BarChart({
   data,
-  height = 140,
+  height = 120,
   colorClass = 'fill-blue-500',
-  formatLabel = (d) => d.label,
-  formatValue = (d) => String(d.value),
 }: {
-  data: Array<{ label: string; value: number }>
+  data: DataPoint[]
   height?: number
   colorClass?: string
-  formatLabel?: (d: { label: string; value: number }) => string
-  formatValue?: (d: { label: string; value: number }) => string
 }) {
   const max = useMemo(() => Math.max(1, ...data.map(d => d.value)), [data])
-  const barW = 100 / data.length
   return (
-    <div>
+    <div className="flex flex-col">
+      {/* Value labels — fixed HTML, evenly spaced over the bars */}
+      <div className="flex w-full text-[10px] font-semibold text-gray-700 tabular-nums">
+        {data.map((d, i) => (
+          <div key={i} className="flex-1 text-center min-w-0 truncate">
+            {d.value > 0 ? d.value : ''}
+          </div>
+        ))}
+      </div>
       <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
         {data.map((d, i) => {
-          const h = max === 0 ? 0 : (d.value / max) * (height - 24)
-          const x = i * barW + barW * 0.15
-          const w = barW * 0.7
-          const y = height - 16 - h
-          return (
-            <g key={i}>
-              <rect x={x} y={y} width={w} height={h} className={`${colorClass}`} rx={0.4} />
-              {d.value > 0 && (
-                <text x={x + w / 2} y={Math.max(8, y - 2)} textAnchor="middle" className="fill-gray-700" style={{ fontSize: 4, fontWeight: 600 }}>
-                  {formatValue(d)}
-                </text>
-              )}
-              <text x={x + w / 2} y={height - 4} textAnchor="middle" className="fill-gray-400" style={{ fontSize: 4 }}>
-                {formatLabel(d)}
-              </text>
-            </g>
-          )
+          const barW = 100 / data.length
+          const h = (d.value / max) * (height - 4)
+          const x = i * barW + barW * 0.18
+          const w = barW * 0.64
+          const y = height - h
+          return <rect key={i} x={x} y={y} width={w} height={h} className={colorClass} rx={0.5} />
         })}
       </svg>
+      <div className="flex w-full text-[10px] text-gray-400 tabular-nums mt-1">
+        {data.map((d, i) => (
+          <div key={i} className="flex-1 text-center min-w-0 truncate">
+            {d.label}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -54,49 +58,53 @@ export function BarChart({
 // ── Line chart ───────────────────────────────────────────────────────
 export function LineChart({
   data,
-  height = 140,
+  height = 120,
   strokeClass = 'stroke-emerald-500',
   fillClass = 'fill-emerald-100',
-  formatLabel = (d) => d.label,
-  formatValue = (d) => String(d.value),
 }: {
-  data: Array<{ label: string; value: number }>
+  data: DataPoint[]
   height?: number
   strokeClass?: string
   fillClass?: string
-  formatLabel?: (d: { label: string; value: number }) => string
-  formatValue?: (d: { label: string; value: number }) => string
 }) {
   const max = useMemo(() => Math.max(1, ...data.map(d => d.value)), [data])
+  const innerH = height - 4
   const stepX = data.length > 1 ? 100 / (data.length - 1) : 0
-  const innerH = height - 24
   const points = data.map((d, i) => {
     const x = i * stepX
-    const y = 8 + (max === 0 ? innerH : innerH - (d.value / max) * innerH)
+    const y = 2 + (innerH - (d.value / max) * innerH)
     return [x, y] as const
   })
   const linePath = points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`).join(' ')
-  const areaPath = points.length
-    ? `${linePath} L ${points[points.length - 1][0].toFixed(2)} ${height - 16} L ${points[0][0].toFixed(2)} ${height - 16} Z`
+  const areaPath = points.length > 0
+    ? `${linePath} L ${points[points.length - 1][0].toFixed(2)} ${height} L ${points[0][0].toFixed(2)} ${height} Z`
     : ''
+  // Dot fill class inferred from the stroke class so users only pass one.
+  const dotFill = strokeClass.replace('stroke-', 'fill-')
   return (
-    <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
-      {areaPath && <path d={areaPath} className={fillClass} opacity={0.4} />}
-      <path d={linePath} fill="none" className={strokeClass} strokeWidth={1} strokeLinejoin="round" />
-      {points.map(([x, y], i) => (
-        <g key={i}>
-          <circle cx={x} cy={y} r={0.9} className={strokeClass.replace('stroke-', 'fill-')} />
-          {data[i].value > 0 && (
-            <text x={x} y={Math.max(6, y - 3)} textAnchor="middle" className="fill-gray-700" style={{ fontSize: 4, fontWeight: 600 }}>
-              {formatValue(data[i])}
-            </text>
-          )}
-          <text x={x} y={height - 4} textAnchor="middle" className="fill-gray-400" style={{ fontSize: 4 }}>
-            {formatLabel(data[i])}
-          </text>
-        </g>
-      ))}
-    </svg>
+    <div className="flex flex-col">
+      <div className="flex w-full text-[10px] font-semibold text-gray-700 tabular-nums">
+        {data.map((d, i) => (
+          <div key={i} className="flex-1 text-center min-w-0 truncate">
+            {d.value > 0 ? d.value : ''}
+          </div>
+        ))}
+      </div>
+      <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
+        {areaPath && <path d={areaPath} className={fillClass} opacity={0.5} />}
+        <path d={linePath} fill="none" className={strokeClass} strokeWidth={1.4} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        {points.map(([x, y], i) => (
+          <circle key={i} cx={x} cy={y} r={1.2} className={dotFill} />
+        ))}
+      </svg>
+      <div className="flex w-full text-[10px] text-gray-400 tabular-nums mt-1">
+        {data.map((d, i) => (
+          <div key={i} className="flex-1 text-center min-w-0 truncate">
+            {d.label}
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -139,7 +147,6 @@ export function CohortMatrix({
                   </div>
                 </td>
               ))}
-              {/* Pad empty columns so rows align */}
               {Array.from({ length: Math.max(0, maxLen - row.retention.length) }).map((_, i) => (
                 <td key={`pad-${i}`} className="py-1 px-0.5" />
               ))}
