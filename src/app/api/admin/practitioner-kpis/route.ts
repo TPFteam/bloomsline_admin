@@ -25,14 +25,16 @@ export async function GET(request: NextRequest) {
     const practitionerId = request.nextUrl.searchParams.get('practitionerId') || null
 
     // Pull every fact table we need in parallel.
-    const [practRes, sessionsRes, bookingsRes, membersRes, schedulesRes, connectionsRes, resourcesRes, authUsersRes] = await Promise.all([
+    const [practRes, sessionsRes, bookingsRes, membersRes, schedulesRes, connectionsRes, resourcesRes, sharesRes, responsesRes, authUsersRes] = await Promise.all([
       supabase.from('users').select('id, full_name, email, created_at').eq('user_type', 'mentor').eq('is_demo', false),
-      supabase.from('sessions').select('id, practitioner_id, status, created_at'),
-      supabase.from('bookings').select('id, practitioner_id, created_at, status'),
+      supabase.from('sessions').select('id, practitioner_id, status, created_at, scheduled_at'),
+      supabase.from('bookings').select('id, practitioner_id, member_id, created_at, status, start_time'),
       supabase.from('members').select('id, practitioner_id'),
       supabase.from('availability_schedules').select('user_id'),
       supabase.from('calendar_connections').select('user_id, sync_status'),
       supabase.from('resources').select('id, practitioner_id'),
+      supabase.from('member_shared_resources').select('id, practitioner_id, member_id, created_at'),
+      supabase.from('resource_responses').select('id, practitioner_id, member_id, status, created_at'),
       supabase.auth.admin.listUsers({ page: 1, perPage: 1000 }),
     ])
 
@@ -46,7 +48,53 @@ export async function GET(request: NextRequest) {
     const schedulesAll = (schedulesRes.data || []).filter(s => realIds.has(s.user_id))
     const connectionsAll = (connectionsRes.data || []).filter(c => realIds.has(c.user_id))
     const resourcesAll = (resourcesRes.data || []).filter(r => realIds.has(r.practitioner_id))
+    const sharesAll = (sharesRes.data || []).filter(s => realIds.has(s.practitioner_id))
+    const responsesAll = (responsesRes.data || []).filter(r => realIds.has(r.practitioner_id))
     const authUsersAll = (authUsersRes.data?.users || []).filter(u => realIds.has(u.id))
+
+    // ── Business Health helpers ─────────────────────────────────────
+    const median = (xs: number[]) => {
+      if (xs.length === 0) return null
+      const s = [...xs].sort((a, b) => a - b)
+      const mid = Math.floor(s.length / 2)
+      return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2
+    }
+
+    // Days from a practitioner's signup to their first booking. null if never booked.
+    const ttfbDays = (pid: string, signupIso: string): number | null => {
+      const first = bookingsAll
+        .filter(b => b.practitioner_id === pid)
+        .map(b => new Date(b.created_at).getTime())
+        .sort((a, b) => a - b)[0]
+      if (first == null) return null
+      const signed = new Date(signupIso).getTime()
+      return Math.max(0, Math.round((first - signed) / day))
+    }
+
+    // Booking → completed-session conversion over the last 90 days.
+    // Denominator: bookings whose scheduled start_time has already passed
+    //   within the window (intent to deliver).
+    // Numerator: same set whose status is not cancelled / no_show.
+    const conversionFor = (filterPid?: string) => {
+      const windowStart = now - 90 * day
+      const relevant = bookingsAll.filter(b => {
+        if (filterPid && b.practitioner_id !== filterPid) return false
+        const t = new Date(b.start_time).getTime()
+        return t >= windowStart && t < now
+      })
+      if (relevant.length === 0) return { completed: 0, total: 0, pct: null as number | null }
+      const completed = relevant.filter(b => b.status !== 'cancelled' && b.status !== 'no_show').length
+      return { completed, total: relevant.length, pct: Math.round((completed / relevant.length) * 100) }
+    }
+
+    // Resource response rate over the last 90 days.
+    const responseRateFor = (filterPid?: string) => {
+      const windowStart = now - 90 * day
+      const shares = sharesAll.filter(s => (!filterPid || s.practitioner_id === filterPid) && new Date(s.created_at).getTime() >= windowStart)
+      const responses = responsesAll.filter(r => (!filterPid || r.practitioner_id === filterPid) && r.status === 'submitted' && new Date(r.created_at).getTime() >= windowStart)
+      if (shares.length === 0) return { responses: responses.length, shares: 0, pct: null as number | null }
+      return { responses: responses.length, shares: shares.length, pct: Math.round((responses.length / shares.length) * 100) }
+    }
 
     // Index auth users by id for last_sign_in_at lookup
     const authById = new Map<string, { last_sign_in_at: string | null }>()
@@ -101,6 +149,11 @@ export async function GET(request: NextRequest) {
           { label: 'First booking', completed: bookings.length > 0 },
           { label: 'Completed session', completed: completedSessions > 0 },
         ],
+        businessHealth: {
+          timeToFirstBookingDays: ttfbDays(p.id, p.created_at),
+          bookingToSessionConversion: conversionFor(p.id),
+          resourceResponseRate: responseRateFor(p.id),
+        },
       })
     }
 
@@ -224,9 +277,63 @@ export async function GET(request: NextRequest) {
       .sort((a, b) => (b.daysSinceSignIn || 999) - (a.daysSinceSignIn || 999))
       .slice(0, 10)
 
+    // ── Tier-1 Business Health KPIs (aggregate) ─────────────────────
+    // 1. Time-to-first-booking median
+    const ttfbValues = practitioners
+      .map(p => ttfbDays(p.id, p.created_at))
+      .filter((d): d is number => d !== null)
+    const ttfbMedian = median(ttfbValues)
+
+    // 2. Weekly Active Practitioners (sign-in OR booking OR session in last 7d)
+    const wapWindow = now - 7 * day
+    const wapSignIn = new Set(authUsers.filter(u => u.last_sign_in_at && new Date(u.last_sign_in_at).getTime() >= wapWindow).map(u => u.id))
+    const wapBooking = new Set(bookings.filter(b => new Date(b.created_at).getTime() >= wapWindow).map(b => b.practitioner_id))
+    const wapSession = new Set(sessions.filter(s => new Date(s.created_at).getTime() >= wapWindow).map(s => s.practitioner_id))
+    const wapCount = practitioners.filter(p => wapSignIn.has(p.id) || wapBooking.has(p.id) || wapSession.has(p.id)).length
+    const wapTotal = practitioners.length
+
+    // 3. Booking → completed-session conversion (last 90d)
+    const conversion = conversionFor()
+
+    // 4. Average / median patients per ACTIVE (last 30d) practitioner
+    const activeIds = new Set<string>()
+    for (const p of practitioners) {
+      if (recentSignIn.has(p.id) || recentBookingPractitioners.has(p.id) || recentSessionPractitioners.has(p.id)) {
+        activeIds.add(p.id)
+      }
+    }
+    const patientsPerActive = [...activeIds].map(pid => memberCount.get(pid) || 0)
+    const patientsMean = patientsPerActive.length
+      ? Math.round((patientsPerActive.reduce((a, b) => a + b, 0) / patientsPerActive.length) * 10) / 10
+      : 0
+    const patientsMedian = median(patientsPerActive) ?? 0
+
+    // 5. Resource response rate (last 90d)
+    const responseRate = responseRateFor()
+
+    // 6. 30-day retention: practitioners who signed up ≥30 days ago who
+    //    were active in last 7 days.
+    const cohort = practitioners.filter(p => new Date(p.created_at).getTime() < now - 30 * day)
+    const cohortActive = cohort.filter(p => wapSignIn.has(p.id) || wapBooking.has(p.id) || wapSession.has(p.id))
+    const retention30d = {
+      cohortSize: cohort.length,
+      stillActive: cohortActive.length,
+      pct: cohort.length > 0 ? Math.round((cohortActive.length / cohort.length) * 100) : null as number | null,
+    }
+
+    const businessHealth = {
+      timeToFirstBookingMedian: { days: ttfbMedian, sampleSize: ttfbValues.length },
+      weeklyActivePractitioners: { count: wapCount, total: wapTotal, pct: wapTotal > 0 ? Math.round((wapCount / wapTotal) * 100) : 0 },
+      bookingToSessionConversion: conversion,
+      patientsPerActivePractitioner: { mean: patientsMean, median: patientsMedian, activeCount: activeIds.size },
+      resourceResponseRate: responseRate,
+      retention30d,
+    }
+
     return NextResponse.json({
       mode: 'all',
       practitioners: practitionersList,
+      businessHealth,
       kpis,
       funnel,
       leaderboard,

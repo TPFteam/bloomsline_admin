@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Users, BookOpen, Mail, FolderOpen, Calendar, Share2, FileText, Loader2,
   TrendingUp, UserCheck, CalendarCheck, Activity, ChevronRight, AlertCircle, Clock,
-  CheckCircle2, Circle, ChevronDown,
+  CheckCircle2, Circle, ChevronDown, Zap, Repeat, MessageSquare, Heart, Target,
 } from 'lucide-react'
 import Link from 'next/link'
 
@@ -41,9 +41,26 @@ interface SinglePractitioner { id: string; name: string; email: string; createdA
 interface SingleKpis { sessions: number; members: number; bookings: number; resources: number; hasCalendar: boolean; lastSignInAt: string | null }
 interface FunnelStepSingle { label: string; completed: boolean }
 
+// Business Health (Tier-1) shapes
+interface ConversionStat { completed: number; total: number; pct: number | null }
+interface ResponseStat   { responses: number; shares: number; pct: number | null }
+interface BusinessHealthAll {
+  timeToFirstBookingMedian: { days: number | null; sampleSize: number }
+  weeklyActivePractitioners: { count: number; total: number; pct: number }
+  bookingToSessionConversion: ConversionStat
+  patientsPerActivePractitioner: { mean: number; median: number; activeCount: number }
+  resourceResponseRate: ResponseStat
+  retention30d: { cohortSize: number; stillActive: number; pct: number | null }
+}
+interface BusinessHealthSingle {
+  timeToFirstBookingDays: number | null
+  bookingToSessionConversion: ConversionStat
+  resourceResponseRate: ResponseStat
+}
+
 type KpiResponse =
-  | { mode: 'all'; practitioners: PractitionerOption[]; kpis: AllKpis; funnel: FunnelStepAll[]; leaderboard: LeaderboardRow[]; atRisk: { stuck: StuckRow[]; dormant: DormantRow[] } }
-  | { mode: 'single'; practitioners: PractitionerOption[]; practitioner: SinglePractitioner; kpis: SingleKpis; funnel: FunnelStepSingle[] }
+  | { mode: 'all'; practitioners: PractitionerOption[]; businessHealth: BusinessHealthAll; kpis: AllKpis; funnel: FunnelStepAll[]; leaderboard: LeaderboardRow[]; atRisk: { stuck: StuckRow[]; dormant: DormantRow[] } }
+  | { mode: 'single'; practitioners: PractitionerOption[]; practitioner: SinglePractitioner; businessHealth: BusinessHealthSingle; kpis: SingleKpis; funnel: FunnelStepSingle[] }
 
 export default function AdminDashboard() {
   const router = useRouter()
@@ -158,6 +175,120 @@ export default function AdminDashboard() {
           <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
         </div>
       </div>
+
+      {/* ── Business Health (Tier 1) ────────────────────────────────────────── */}
+      {mode === 'all' && kpiData?.mode === 'all' && (
+        <section className="mb-10">
+          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-1">Business Health</h2>
+          <p className="text-xs text-gray-400 mb-4">The story metrics — activation speed, engagement depth, retention</p>
+
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+            <BhCard
+              icon={Zap}
+              color="bg-amber-50 text-amber-600"
+              label="Time to first booking"
+              sublabel={`median · n=${kpiData.businessHealth.timeToFirstBookingMedian.sampleSize}`}
+              value={kpiData.businessHealth.timeToFirstBookingMedian.days != null
+                ? `${kpiData.businessHealth.timeToFirstBookingMedian.days}d`
+                : '—'}
+              hint="How fast practitioners reach their first appointment"
+            />
+            <BhCard
+              icon={Activity}
+              color="bg-violet-50 text-violet-600"
+              label="Weekly active practitioners"
+              sublabel="last 7 days"
+              value={`${kpiData.businessHealth.weeklyActivePractitioners.count} / ${kpiData.businessHealth.weeklyActivePractitioners.total}`}
+              accent={`${kpiData.businessHealth.weeklyActivePractitioners.pct}%`}
+              hint="Signed in, booked, or ran a session"
+            />
+            <BhCard
+              icon={CheckCircle2}
+              color="bg-emerald-50 text-emerald-600"
+              label="Booking → session conversion"
+              sublabel="last 90 days"
+              value={kpiData.businessHealth.bookingToSessionConversion.pct != null
+                ? `${kpiData.businessHealth.bookingToSessionConversion.pct}%`
+                : '—'}
+              accent={`${kpiData.businessHealth.bookingToSessionConversion.completed} / ${kpiData.businessHealth.bookingToSessionConversion.total}`}
+              hint="Past bookings that weren't cancelled or no-show"
+            />
+            <BhCard
+              icon={Heart}
+              color="bg-pink-50 text-pink-600"
+              label="Patients / active practitioner"
+              sublabel={`active: ${kpiData.businessHealth.patientsPerActivePractitioner.activeCount}`}
+              value={`${kpiData.businessHealth.patientsPerActivePractitioner.mean}`}
+              accent={`med ${kpiData.businessHealth.patientsPerActivePractitioner.median}`}
+              hint="Average patient load — proxy for network effect"
+            />
+            <BhCard
+              icon={MessageSquare}
+              color="bg-teal-50 text-teal-600"
+              label="Resource response rate"
+              sublabel="last 90 days"
+              value={kpiData.businessHealth.resourceResponseRate.pct != null
+                ? `${kpiData.businessHealth.resourceResponseRate.pct}%`
+                : '—'}
+              accent={`${kpiData.businessHealth.resourceResponseRate.responses} / ${kpiData.businessHealth.resourceResponseRate.shares}`}
+              hint="Patients responding to what's shared with them"
+            />
+            <BhCard
+              icon={Repeat}
+              color="bg-indigo-50 text-indigo-600"
+              label="30-day retention"
+              sublabel={`cohort: ${kpiData.businessHealth.retention30d.cohortSize}`}
+              value={kpiData.businessHealth.retention30d.pct != null
+                ? `${kpiData.businessHealth.retention30d.pct}%`
+                : '—'}
+              accent={`${kpiData.businessHealth.retention30d.stillActive} still active`}
+              hint="Practitioners from 30d+ ago who used Bloomsline this week"
+            />
+          </div>
+        </section>
+      )}
+
+      {mode === 'single' && kpiData?.mode === 'single' && (
+        <section className="mb-10">
+          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-1">Business Health</h2>
+          <p className="text-xs text-gray-400 mb-4">Activation speed, delivery reliability, and patient engagement for this practitioner</p>
+
+          <div className="grid grid-cols-3 gap-4">
+            <BhCard
+              icon={Zap}
+              color="bg-amber-50 text-amber-600"
+              label="Time to first booking"
+              sublabel="from signup"
+              value={kpiData.businessHealth.timeToFirstBookingDays != null
+                ? `${kpiData.businessHealth.timeToFirstBookingDays}d`
+                : 'not yet'}
+              hint="How fast they reached their first appointment"
+            />
+            <BhCard
+              icon={CheckCircle2}
+              color="bg-emerald-50 text-emerald-600"
+              label="Booking → session conversion"
+              sublabel="last 90 days"
+              value={kpiData.businessHealth.bookingToSessionConversion.pct != null
+                ? `${kpiData.businessHealth.bookingToSessionConversion.pct}%`
+                : '—'}
+              accent={`${kpiData.businessHealth.bookingToSessionConversion.completed} / ${kpiData.businessHealth.bookingToSessionConversion.total}`}
+              hint="Their past bookings that delivered"
+            />
+            <BhCard
+              icon={MessageSquare}
+              color="bg-teal-50 text-teal-600"
+              label="Resource response rate"
+              sublabel="last 90 days"
+              value={kpiData.businessHealth.resourceResponseRate.pct != null
+                ? `${kpiData.businessHealth.resourceResponseRate.pct}%`
+                : '—'}
+              accent={`${kpiData.businessHealth.resourceResponseRate.responses} / ${kpiData.businessHealth.resourceResponseRate.shares}`}
+              hint="How often their patients respond"
+            />
+          </div>
+        </section>
+      )}
 
       {/* ── Single-practitioner mode ────────────────────────────────────────── */}
       {mode === 'single' && kpiData?.mode === 'single' && (
@@ -470,6 +601,42 @@ export default function AdminDashboard() {
           </div>
         </Link>
       </div>
+    </div>
+  )
+}
+
+// ─── Reusable Business Health card ────────────────────────────────────
+function BhCard({
+  icon: Icon,
+  color,
+  label,
+  sublabel,
+  value,
+  accent,
+  hint,
+}: {
+  icon: React.ComponentType<{ className?: string }>
+  color: string
+  label: string
+  sublabel?: string
+  value: string
+  accent?: string
+  hint?: string
+}) {
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 p-5">
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${color}`}>
+          <Icon className="w-5 h-5" />
+        </div>
+        {accent && (
+          <span className="text-xs text-gray-500 tabular-nums">{accent}</span>
+        )}
+      </div>
+      <p className="text-2xl font-bold text-gray-900 leading-tight tabular-nums">{value}</p>
+      <p className="text-xs text-gray-700 font-medium mt-1">{label}</p>
+      {sublabel && <p className="text-[10px] text-gray-400 uppercase tracking-wider">{sublabel}</p>}
+      {hint && <p className="text-[11px] text-gray-500 mt-2 leading-snug">{hint}</p>}
     </div>
   )
 }
