@@ -125,7 +125,12 @@ export default function PatientAppPage() {
     setDetailLoading(true)
     fetch(`/api/admin/patient-app-insights/${selectedPractId}`)
       .then(r => r.json())
-      .then(setDetail)
+      .then((d) => {
+        // Only accept well-formed responses — error payloads land here
+        // too and would crash the render with undefined fields.
+        if (d && d.practitioner) setDetail(d)
+        else setDetail(null)
+      })
       .catch(err => console.error(err))
       .finally(() => setDetailLoading(false))
   }, [selectedPractId])

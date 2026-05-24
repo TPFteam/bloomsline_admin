@@ -16,16 +16,22 @@ export async function GET(
 
     const supabase = createAdminClient()
 
-    // Practitioner profile.
+    // Practitioner profile. last_sign_in_at lives on auth.users so we
+    // fetch it separately via the service-role admin API.
     const { data: prac, error: pracErr } = await supabase
       .from('users')
-      .select('id, full_name, email, created_at, last_sign_in_at')
+      .select('id, full_name, email, created_at')
       .eq('id', practitionerId)
       .eq('user_type', 'mentor')
       .single()
     if (pracErr || !prac) {
       return NextResponse.json({ error: 'Practitioner not found' }, { status: 404 })
     }
+    let lastSignInAt: string | null = null
+    try {
+      const { data: authUser } = await supabase.auth.admin.getUserById(practitionerId)
+      lastSignInAt = authUser?.user?.last_sign_in_at || null
+    } catch {}
 
     // Members under this practitioner.
     const { data: memberRows } = await supabase
@@ -57,7 +63,7 @@ export async function GET(
           name: prac.full_name || 'Unnamed',
           email: prac.email || '',
           createdAt: prac.created_at,
-          lastSignInAt: prac.last_sign_in_at,
+          lastSignInAt: lastSignInAt,
         },
         patients: [],
         dailyActivity: Array.from({ length: RANGE_DAYS }, (_, i) => {
@@ -212,7 +218,7 @@ export async function GET(
         name: prac.full_name || 'Unnamed',
         email: prac.email || '',
         createdAt: prac.created_at,
-        lastSignInAt: prac.last_sign_in_at,
+        lastSignInAt: lastSignInAt,
       },
       patients,
       dailyActivity,
