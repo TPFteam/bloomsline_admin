@@ -14,6 +14,7 @@ const navItems = [
   { href: '/members', icon: UserPlus, label: 'Members' },
   { href: '/mobile-config', icon: Smartphone, label: 'Mobile Config' },
   { href: '/dataroom', icon: FolderOpen, label: 'Dataroom' },
+  { href: '/internal', icon: BookOpen, label: 'Internal' },
   { href: '/settings', icon: Settings, label: 'Settings' },
 ]
 
