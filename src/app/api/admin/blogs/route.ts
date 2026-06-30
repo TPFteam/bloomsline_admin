@@ -77,6 +77,8 @@ export async function POST(request: Request) {
 
     if (action === 'approve') {
       const { data: author } = await main.from('users').select('full_name, email, avatar_url').eq('id', post.practitioner_id).maybeSingle()
+      // Public profile: title (headline) + slug for the "View profile" link.
+      const { data: profile } = await main.from('practitioner_profiles').select('headline, slug').eq('user_id', post.practitioner_id).maybeSingle()
       const snapshot = {
         title: post.title,
         excerpt: post.excerpt,
@@ -86,6 +88,8 @@ export async function POST(request: Request) {
         language: post.language,
         author_name: author?.full_name || author?.email || 'A Bloomsline practitioner',
         author_avatar: author?.avatar_url || null,
+        author_title: profile?.headline || null,
+        author_slug: profile?.slug || null,
       }
       const { error } = await main.from('blog_posts').update({
         status: 'published',
