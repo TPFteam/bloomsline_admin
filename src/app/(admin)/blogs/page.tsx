@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react'
 import DOMPurify from 'isomorphic-dompurify'
-import { Loader2, Check, MessageSquare, EyeOff, ChevronDown, ChevronUp, ExternalLink, Pencil, ImagePlus, X } from 'lucide-react'
+import { Loader2, Check, MessageSquare, Eye, EyeOff, ChevronDown, ChevronUp, ExternalLink, Pencil, ImagePlus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { RichBlogEditor } from '@/components/blog/RichBlogEditor'
 
@@ -31,6 +31,7 @@ const CARE_URL = 'https://bloomsline.com'
 export default function AdminBlogsPage() {
   const [pending, setPending] = useState<BlogPost[]>([])
   const [live, setLive] = useState<BlogPost[]>([])
+  const [unpublished, setUnpublished] = useState<BlogPost[]>([])
   const [authors, setAuthors] = useState<Record<string, Author>>({})
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -39,7 +40,7 @@ export default function AdminBlogsPage() {
     const res = await fetch('/api/admin/blogs')
     if (!res.ok) { setReady(true); return }
     const d = await res.json()
-    setPending(d.pending || []); setLive(d.live || []); setAuthors(d.authors || {})
+    setPending(d.pending || []); setLive(d.live || []); setUnpublished(d.unpublished || []); setAuthors(d.authors || {})
     setReady(true)
   }
   useEffect(() => { load() }, [])
@@ -101,6 +102,25 @@ export default function AdminBlogsPage() {
               </div>
             )}
           </section>
+
+          {unpublished.length > 0 && (
+            <section className="mt-12">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-400 mb-4">Unpublished</h2>
+              <div className="space-y-2">
+                {unpublished.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between gap-4 rounded-2xl border border-gray-100 bg-white px-5 py-3.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-gray-900 truncate">{p.title || 'Untitled'}</p>
+                      <p className="text-xs text-gray-400">{authors[p.practitioner_id]?.name} · taken down</p>
+                    </div>
+                    <button onClick={() => act(p.id, 'approve')} disabled={busy === p.id} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50 shrink-0">
+                      {busy === p.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Publish again
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       )}
 

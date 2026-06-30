@@ -25,19 +25,20 @@ export async function GET() {
     if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     const main = createMainClient()
 
-    const [{ data: pending }, { data: live }] = await Promise.all([
+    const [{ data: pending }, { data: live }, { data: unpublished }] = await Promise.all([
       main.from('blog_posts').select(COLUMNS).eq('status', 'pending').order('submitted_at', { ascending: true }),
       main.from('blog_posts').select(COLUMNS).not('published_snapshot', 'is', null).order('published_at', { ascending: false }),
+      main.from('blog_posts').select(COLUMNS).eq('status', 'unpublished').order('reviewed_at', { ascending: false }),
     ])
 
-    const ids = Array.from(new Set([...(pending || []), ...(live || [])].map((p) => p.practitioner_id)))
+    const ids = Array.from(new Set([...(pending || []), ...(live || []), ...(unpublished || [])].map((p) => p.practitioner_id)))
     const authors: Record<string, { name: string; avatar_url: string | null }> = {}
     if (ids.length) {
       const { data: users } = await main.from('users').select('id, full_name, email, avatar_url').in('id', ids)
       for (const u of users || []) authors[u.id] = { name: u.full_name || u.email || 'Practitioner', avatar_url: u.avatar_url || null }
     }
 
-    return NextResponse.json({ pending: pending || [], live: live || [], authors })
+    return NextResponse.json({ pending: pending || [], live: live || [], unpublished: unpublished || [], authors })
   } catch (error) {
     console.error('admin/blogs GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -115,10 +116,11 @@ export async function POST(request: Request) {
     }
 
     if (action === 'unpublish') {
+      // Take it off bloomsline.com but keep it as 'unpublished' (not deleted),
+      // so it stays in the admin's Unpublished list and can be re-published.
       const { error } = await main.from('blog_posts').update({
-        status: 'draft',
+        status: 'unpublished',
         published_snapshot: null,
-        published_at: null,
         reviewed_at: now,
         reviewed_by: adminId,
       }).eq('id', postId)
