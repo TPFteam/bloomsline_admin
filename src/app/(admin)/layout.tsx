@@ -25,19 +25,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         return
       }
 
-      const { data } = await supabase
-        .from('admin_users')
-        .select('*')
-        .eq('user_id', session.user.id)
-        .eq('is_active', true)
-        .single()
+      // Resolve admin access server-side: matches by user_id, or links a
+      // pending email invite (user_id null) on first sign-in.
+      const res = await fetch('/api/admin/access')
+      const { admin } = await res.json().catch(() => ({ admin: null }))
 
-      if (!data) {
+      if (!admin) {
         router.replace('/login?error=access_denied')
         return
       }
 
-      setAdminUser(data as AdminUser)
+      setAdminUser(admin as AdminUser)
       setLoading(false)
     }
 

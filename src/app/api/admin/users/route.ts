@@ -55,10 +55,11 @@ export async function POST(request: NextRequest) {
     const { data, error } = await db
       .from('admin_users')
       .insert({
-        user_id: authUser?.id || null,
+        user_id: authUser?.id || null, // null until they first sign in (linked then by email)
         email,
         name: name || null,
         role: role || 'viewer',
+        is_active: true,
       })
       .select()
       .single()
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ user: data })
   } catch (error) {
     console.error('Error adding admin user:', error)
-    return NextResponse.json({ error: 'Failed to add user' }, { status: 500 })
+    return NextResponse.json({ error: 'Failed to add user', details: (error as { message?: string })?.message || String(error) }, { status: 500 })
   }
 }
 
