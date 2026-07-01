@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react'
 import DOMPurify from 'isomorphic-dompurify'
-import { Loader2, Check, MessageSquare, Eye, EyeOff, ChevronDown, ChevronUp, ExternalLink, Pencil, ImagePlus, X } from 'lucide-react'
+import { Loader2, Check, MessageSquare, Eye, EyeOff, ChevronDown, ChevronUp, ExternalLink, Pencil, ImagePlus, X, Languages } from 'lucide-react'
 import { toast } from 'sonner'
 import { RichBlogEditor } from '@/components/blog/RichBlogEditor'
 
@@ -171,6 +171,9 @@ function ReviewCard({ post, author, practitioners, busy, onAct, reload }: {
   const tabLangs = Array.from(new Set([originalLang, 'en', 'fr']))
   const [activeLang, setActiveLang] = useState(originalLang)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [translating, setTranslating] = useState(false)
+  const [confirmLang, setConfirmLang] = useState<string | null>(null) // target of a pending translate confirmation
+  const [editorNonce, setEditorNonce] = useState(0) // bump to force the editor to reload content after a translation
   const cur = drafts[activeLang] || emptyDraft()
   const setCur = (patch: Partial<Draft>) =>
     setDrafts((d) => ({ ...d, [activeLang]: { ...(d[activeLang] || emptyDraft()), ...patch } }))
@@ -191,23 +194,38 @@ function ReviewCard({ post, author, practitioners, busy, onAct, reload }: {
     setEditing(true); setOpen(true)
   }
 
-  // Switching to an empty translation seeds it with the original text, so the
-  // admin can paste the Google-translated version over it.
-  const switchLang = (l: string) => {
-    setDrafts((d) => {
-      const t = d[l]
-      if (l !== originalLang && (!t || (!t.title && !t.excerpt && !t.content))) {
-        const o = d[originalLang] || emptyDraft()
-        return { ...d, [l]: { title: o.title, excerpt: o.excerpt, content: o.content } }
-      }
-      return d
-    })
-    setActiveLang(l)
-  }
-
   const hasContent = (l: string) => {
     const d = drafts[l]
     return l === originalLang || !!(d && (d.title.trim() || d.content.trim()))
+  }
+
+  // Open a language. An already-filled language just opens; an empty
+  // translation prompts to auto-translate the original into it.
+  const switchLang = (l: string) => {
+    setActiveLang(l)
+    if (l !== originalLang && !hasContent(l)) setConfirmLang(l)
+  }
+
+  // Translate the original into `target` via DeepL, then drop it into that draft.
+  const doTranslate = async (target: string) => {
+    setConfirmLang(null)
+    const orig = drafts[originalLang] || emptyDraft()
+    setTranslating(true)
+    const res = await fetch('/api/admin/blogs/translate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: originalLang, target, title: orig.title, excerpt: orig.excerpt, content: orig.content }),
+    })
+    setTranslating(false)
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}))
+      toast.error(e?.error === 'DeepL is not configured (missing DEEPL_API_KEY).' ? 'Translation not configured yet' : 'Translation failed')
+      return
+    }
+    const d = await res.json() as Draft
+    setActiveLang(target)
+    setDrafts((prev) => ({ ...prev, [target]: { title: d.title || '', excerpt: d.excerpt || '', content: d.content || '' } }))
+    setEditorNonce((n) => n + 1) // remount the editor so it shows the translated body
+    toast.success('Translated')
   }
 
   const saveEdit = async () => {
@@ -267,22 +285,29 @@ function ReviewCard({ post, author, practitioners, busy, onAct, reload }: {
             ))}
           </select>
 
-          {/* Language variants. Click an empty language to seed it with the
-              original text, then paste the Google-translated version over it. */}
-          <div className="flex items-center gap-1.5 mb-4">
+          {/* Language variants. Opening an empty translation offers to
+              auto-translate the original into it (DeepL). */}
+          <div className="flex items-center gap-1.5 mb-4 flex-wrap">
             <span className="text-xs font-medium uppercase tracking-wide text-gray-400 mr-1">Language</span>
             {tabLangs.map((l) => (
               <button key={l} type="button" onClick={() => switchLang(l)}
                 className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${activeLang === l ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}>
-                {langLabel(l)}{l === originalLang ? ' · original' : hasContent(l) ? '' : ' · add'}
+                {langLabel(l)}{l === originalLang ? ' · original' : hasContent(l) ? '' : ' · translate'}
               </button>
             ))}
+            {translating && <span className="inline-flex items-center gap-1.5 text-xs text-teal-700"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Translating…</span>}
+            {!translating && activeLang !== originalLang && hasContent(activeLang) && (
+              <button type="button" onClick={() => setConfirmLang(activeLang)}
+                className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-teal-700">
+                <Languages className="w-3.5 h-3.5" /> Re-translate from {langLabel(originalLang)}
+              </button>
+            )}
           </div>
 
           <textarea value={cur.title} onChange={(e) => setCur({ title: e.target.value })} rows={1} placeholder="Title"
             className="w-full resize-none border-0 outline-none bg-transparent text-2xl font-semibold text-gray-900 placeholder:text-gray-300 leading-tight tracking-tight mb-4" />
 
-          <RichBlogEditor key={activeLang} value={cur.content} onChange={(c) => setCur({ content: c })} uploadImage={uploadAdminImage} placeholder="Edit the post…" />
+          <RichBlogEditor key={`${activeLang}:${editorNonce}`} value={cur.content} onChange={(c) => setCur({ content: c })} uploadImage={uploadAdminImage} placeholder="Edit the post…" />
 
           <label className="block text-xs font-medium uppercase tracking-wide text-gray-400 mt-5 mb-1.5">Summary</label>
           <textarea value={cur.excerpt} onChange={(e) => setCur({ excerpt: e.target.value })} rows={2}
@@ -295,6 +320,30 @@ function ReviewCard({ post, author, practitioners, busy, onAct, reload }: {
             </button>
           </div>
           <p className="text-[11px] text-gray-400 mt-2 text-right">Saved under {practitioners.find((pr) => pr.id === ePractitioner)?.name || author?.name || 'the practitioner'}&apos;s name. Approve to publish.</p>
+
+          {/* Confirm before calling the (paid) translation API. */}
+          {confirmLang && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setConfirmLang(null)}>
+              <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 mb-2">
+                  <Languages className="w-4 h-4 text-teal-700" />
+                  <h3 className="text-sm font-semibold text-gray-900">Translate this post?</h3>
+                </div>
+                <p className="text-sm text-gray-500 leading-relaxed">
+                  This will translate the title, summary, and body from{' '}
+                  <span className="font-medium text-gray-700">{langLabel(originalLang)}</span> into{' '}
+                  <span className="font-medium text-gray-700">{langLabel(confirmLang)}</span>
+                  {hasContent(confirmLang) ? ', replacing the current version' : ''}. Formatting is kept, and you can edit it after.
+                </p>
+                <div className="flex items-center justify-end gap-2 mt-4">
+                  <button onClick={() => setConfirmLang(null)} className="px-3.5 py-1.5 text-sm text-gray-500 hover:text-gray-800">Cancel</button>
+                  <button onClick={() => doTranslate(confirmLang)} className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium bg-teal-600 text-white hover:bg-teal-700">
+                    <Languages className="w-3.5 h-3.5" /> Translate
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
