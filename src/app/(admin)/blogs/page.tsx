@@ -15,11 +15,19 @@ interface BlogPost {
   excerpt: string
   content: string
   cover_image_url: string | null
+  language: string | null
+  translations: Record<string, Draft> | null
   status: string
   published_snapshot: Snapshot
   submitted_at: string | null
 }
 type Author = { name: string; avatar_url: string | null }
+type Practitioner = { id: string; name: string }
+type Draft = { title: string; excerpt: string; content: string }
+
+const LANG_LABELS: Record<string, string> = { en: 'English', fr: 'Français', es: 'Español' }
+const langLabel = (code?: string | null) => (code && LANG_LABELS[code]) || (code ? code.toUpperCase() : 'Unknown')
+const emptyDraft = (): Draft => ({ title: '', excerpt: '', content: '' })
 
 const SAFE = {
   ALLOWED_TAGS: ['h1', 'h2', 'h3', 'h4', 'p', 'br', 'hr', 'strong', 'b', 'em', 'i', 'u', 'del', 'blockquote', 'ul', 'ol', 'li', 'a', 'img', 'code', 'pre', 'div', 'span'],
@@ -33,6 +41,7 @@ export default function AdminBlogsPage() {
   const [live, setLive] = useState<BlogPost[]>([])
   const [unpublished, setUnpublished] = useState<BlogPost[]>([])
   const [authors, setAuthors] = useState<Record<string, Author>>({})
+  const [practitioners, setPractitioners] = useState<Practitioner[]>([])
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -40,7 +49,7 @@ export default function AdminBlogsPage() {
     const res = await fetch('/api/admin/blogs')
     if (!res.ok) { setReady(true); return }
     const d = await res.json()
-    setPending(d.pending || []); setLive(d.live || []); setUnpublished(d.unpublished || []); setAuthors(d.authors || {})
+    setPending(d.pending || []); setLive(d.live || []); setUnpublished(d.unpublished || []); setAuthors(d.authors || {}); setPractitioners(d.practitioners || [])
     setReady(true)
   }
   useEffect(() => { load() }, [])
@@ -75,7 +84,7 @@ export default function AdminBlogsPage() {
             ) : (
               <div className="space-y-3">
                 {pending.map((p) => (
-                  <ReviewCard key={p.id} post={p} author={authors[p.practitioner_id]} busy={busy === p.id} onAct={act} reload={load} />
+                  <ReviewCard key={p.id} post={p} author={authors[p.practitioner_id]} practitioners={practitioners} busy={busy === p.id} onAct={act} reload={load} />
                 ))}
               </div>
             )}
@@ -106,17 +115,9 @@ export default function AdminBlogsPage() {
           {unpublished.length > 0 && (
             <section className="mt-12">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-400 mb-4">Unpublished</h2>
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {unpublished.map((p) => (
-                  <div key={p.id} className="flex items-center justify-between gap-4 rounded-2xl border border-gray-100 bg-white px-5 py-3.5">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-gray-900 truncate">{p.title || 'Untitled'}</p>
-                      <p className="text-xs text-gray-400">{authors[p.practitioner_id]?.name} · taken down</p>
-                    </div>
-                    <button onClick={() => act(p.id, 'approve')} disabled={busy === p.id} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50 shrink-0">
-                      {busy === p.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Publish again
-                    </button>
-                  </div>
+                  <ReviewCard key={p.id} post={p} author={authors[p.practitioner_id]} practitioners={practitioners} busy={busy === p.id} onAct={act} reload={load} />
                 ))}
               </div>
             </section>
@@ -147,8 +148,8 @@ async function uploadAdminImage(file: File): Promise<string | null> {
   return (await res.json()).url as string
 }
 
-function ReviewCard({ post, author, busy, onAct, reload }: {
-  post: BlogPost; author?: Author; busy: boolean
+function ReviewCard({ post, author, practitioners, busy, onAct, reload }: {
+  post: BlogPost; author?: Author; practitioners: Practitioner[]; busy: boolean
   onAct: (id: string, action: string, note?: string) => void
   reload: () => Promise<void>
 }) {
@@ -158,27 +159,69 @@ function ReviewCard({ post, author, busy, onAct, reload }: {
 
   // Edit-on-their-behalf state
   const [editing, setEditing] = useState(false)
-  const [eTitle, setETitle] = useState(post.title)
-  const [eExcerpt, setEExcerpt] = useState(post.excerpt)
-  const [eContent, setEContent] = useState(post.content)
   const [eCover, setECover] = useState<string | null>(post.cover_image_url)
+  const [ePractitioner, setEPractitioner] = useState(post.practitioner_id)
   const [savingEdit, setSavingEdit] = useState(false)
   const [coverBusy, setCoverBusy] = useState(false)
   const coverRef = useRef<HTMLInputElement>(null)
 
+  // Per-language drafts. Original language lives in the post's own columns;
+  // the other supported language is a translation the admin fills in.
+  const originalLang = post.language || 'en'
+  const tabLangs = Array.from(new Set([originalLang, 'en', 'fr']))
+  const [activeLang, setActiveLang] = useState(originalLang)
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const cur = drafts[activeLang] || emptyDraft()
+  const setCur = (patch: Partial<Draft>) =>
+    setDrafts((d) => ({ ...d, [activeLang]: { ...(d[activeLang] || emptyDraft()), ...patch } }))
+
   const isEdit = post.published_snapshot != null
+  const isUnpublished = post.status === 'unpublished'
   const html = DOMPurify.sanitize(post.content || '', SAFE)
 
   const startEdit = () => {
-    setETitle(post.title); setEExcerpt(post.excerpt); setEContent(post.content); setECover(post.cover_image_url)
+    const seed: Record<string, Draft> = { [originalLang]: { title: post.title, excerpt: post.excerpt, content: post.content } }
+    for (const l of tabLangs) {
+      if (l === originalLang) continue
+      const tv = post.translations?.[l]
+      seed[l] = tv ? { title: tv.title || '', excerpt: tv.excerpt || '', content: tv.content || '' } : emptyDraft()
+    }
+    setDrafts(seed); setActiveLang(originalLang)
+    setECover(post.cover_image_url); setEPractitioner(post.practitioner_id)
     setEditing(true); setOpen(true)
+  }
+
+  // Switching to an empty translation seeds it with the original text, so the
+  // admin can paste the Google-translated version over it.
+  const switchLang = (l: string) => {
+    setDrafts((d) => {
+      const t = d[l]
+      if (l !== originalLang && (!t || (!t.title && !t.excerpt && !t.content))) {
+        const o = d[originalLang] || emptyDraft()
+        return { ...d, [l]: { title: o.title, excerpt: o.excerpt, content: o.content } }
+      }
+      return d
+    })
+    setActiveLang(l)
+  }
+
+  const hasContent = (l: string) => {
+    const d = drafts[l]
+    return l === originalLang || !!(d && (d.title.trim() || d.content.trim()))
   }
 
   const saveEdit = async () => {
     setSavingEdit(true)
+    const orig = drafts[originalLang] || emptyDraft()
+    const translations: Record<string, Draft> = {}
+    for (const l of tabLangs) {
+      if (l === originalLang) continue
+      const d = drafts[l]
+      if (d && (d.title.trim() || d.content.trim())) translations[l] = d
+    }
     const res = await fetch('/api/admin/blogs', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'save', postId: post.id, fields: { title: eTitle, excerpt: eExcerpt, content: eContent, cover_image_url: eCover } }),
+      body: JSON.stringify({ action: 'save', postId: post.id, fields: { title: orig.title, excerpt: orig.excerpt, content: orig.content, cover_image_url: eCover, practitioner_id: ePractitioner, translations } }),
     })
     setSavingEdit(false)
     if (!res.ok) { toast.error('Save failed'); return }
@@ -212,13 +255,37 @@ function ReviewCard({ post, author, busy, onAct, reload }: {
           )}
           <input ref={coverRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onCover(e.target.files[0])} />
 
-          <textarea value={eTitle} onChange={(e) => setETitle(e.target.value)} rows={1} placeholder="Title"
+          {/* Author — show who it's under, and let an admin reassign it. */}
+          <label className="block text-xs font-medium uppercase tracking-wide text-gray-400 mb-1.5">Practitioner</label>
+          <select value={ePractitioner} onChange={(e) => setEPractitioner(e.target.value)}
+            className="w-full mb-4 rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none focus:border-teal-400 bg-white">
+            {!practitioners.some((pr) => pr.id === ePractitioner) && (
+              <option value={ePractitioner}>{author?.name || 'Current practitioner'}</option>
+            )}
+            {practitioners.map((pr) => (
+              <option key={pr.id} value={pr.id}>{pr.name}</option>
+            ))}
+          </select>
+
+          {/* Language variants. Click an empty language to seed it with the
+              original text, then paste the Google-translated version over it. */}
+          <div className="flex items-center gap-1.5 mb-4">
+            <span className="text-xs font-medium uppercase tracking-wide text-gray-400 mr-1">Language</span>
+            {tabLangs.map((l) => (
+              <button key={l} type="button" onClick={() => switchLang(l)}
+                className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${activeLang === l ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}>
+                {langLabel(l)}{l === originalLang ? ' · original' : hasContent(l) ? '' : ' · add'}
+              </button>
+            ))}
+          </div>
+
+          <textarea value={cur.title} onChange={(e) => setCur({ title: e.target.value })} rows={1} placeholder="Title"
             className="w-full resize-none border-0 outline-none bg-transparent text-2xl font-semibold text-gray-900 placeholder:text-gray-300 leading-tight tracking-tight mb-4" />
 
-          <RichBlogEditor value={eContent} onChange={setEContent} uploadImage={uploadAdminImage} placeholder="Edit the post…" />
+          <RichBlogEditor key={activeLang} value={cur.content} onChange={(c) => setCur({ content: c })} uploadImage={uploadAdminImage} placeholder="Edit the post…" />
 
           <label className="block text-xs font-medium uppercase tracking-wide text-gray-400 mt-5 mb-1.5">Summary</label>
-          <textarea value={eExcerpt} onChange={(e) => setEExcerpt(e.target.value)} rows={2}
+          <textarea value={cur.excerpt} onChange={(e) => setCur({ excerpt: e.target.value })} rows={2}
             className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none focus:border-teal-400 resize-none" />
 
           <div className="flex items-center justify-end gap-2 mt-4">
@@ -227,7 +294,7 @@ function ReviewCard({ post, author, busy, onAct, reload }: {
               {savingEdit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />} Save edits
             </button>
           </div>
-          <p className="text-[11px] text-gray-400 mt-2 text-right">Saved under {author?.name || 'the practitioner'}&apos;s name. Approve to publish.</p>
+          <p className="text-[11px] text-gray-400 mt-2 text-right">Saved under {practitioners.find((pr) => pr.id === ePractitioner)?.name || author?.name || 'the practitioner'}&apos;s name. Approve to publish.</p>
         </div>
       ) : (
         <>
@@ -238,7 +305,9 @@ function ReviewCard({ post, author, busy, onAct, reload }: {
                   <span className="text-xs text-gray-400">{author?.name || 'Practitioner'}</span>
                   <span className="text-xs text-gray-300">·</span>
                   <span className="text-xs text-gray-400">{post.submitted_at ? new Date(post.submitted_at).toLocaleDateString('en-US', { day: 'numeric', month: 'short' }) : ''}</span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500 border border-gray-200">{langLabel(post.language)}</span>
                   {isEdit && <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">edit to a live post</span>}
+                  {isUnpublished && <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500 border border-gray-200">taken down</span>}
                 </div>
                 <h3 className="text-lg font-semibold text-gray-900">{post.title || 'Untitled'}</h3>
                 {post.excerpt && <p className="text-sm text-gray-500 mt-1">{post.excerpt}</p>}
@@ -269,7 +338,13 @@ function ReviewCard({ post, author, busy, onAct, reload }: {
           )}
 
           <div className="px-5 py-3 bg-gray-50/60 border-t border-gray-100">
-            {noteMode ? (
+            {isUnpublished ? (
+              <div className="flex items-center justify-end">
+                <button onClick={() => onAct(post.id, 'approve')} disabled={busy} className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50">
+                  {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Publish again
+                </button>
+              </div>
+            ) : noteMode ? (
               <div className="space-y-2">
                 <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} autoFocus placeholder="What should they change?" className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none focus:border-amber-400 resize-none" />
                 <div className="flex items-center justify-end gap-2">

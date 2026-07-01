@@ -19,8 +19,8 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className={`${geistSans.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col bg-gray-50 font-[family-name:var(--font-geist-sans)]">
+    <html lang="en" className={`${geistSans.variable} h-full antialiased light`} style={{ colorScheme: 'light' }}>
+      <body className="min-h-full flex flex-col bg-gray-50 font-[family-name:var(--font-geist-sans)] text-gray-900">
         {children}
         <Toaster position="top-right" richColors />
       </body>
