@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Home, Activity, Users, UserPlus, Smartphone, BookOpen, Mail, FolderOpen, Settings, LogOut, Sparkles, PenLine } from 'lucide-react'
+import { Home, Activity, Users, UserPlus, Smartphone, BookOpen, Mail, FolderOpen, Settings, LogOut, Sparkles, PenLine, Eye } from 'lucide-react'
 import { createClient } from '@/lib/supabase/browser-client'
 import { useRouter } from 'next/navigation'
 
@@ -11,6 +11,7 @@ const navItems = [
   { href: '/users', icon: Activity, label: 'User Insights' },
   { href: '/patient-app', icon: Sparkles, label: 'Patient App' },
   { href: '/practitioners', icon: Users, label: 'Practitioners' },
+  { href: '/practitioner-directory', icon: Eye, label: 'Directory' },
   { href: '/blogs', icon: PenLine, label: 'Blogs' },
   { href: '/members', icon: UserPlus, label: 'Members' },
   { href: '/mobile-config', icon: Smartphone, label: 'Mobile Config' },
