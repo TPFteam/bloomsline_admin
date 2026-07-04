@@ -12,7 +12,7 @@ const navItems = [
   { href: '/patient-app', icon: Sparkles, label: 'Patient App' },
   { href: '/practitioners', icon: Users, label: 'Practitioners' },
   { href: '/practitioner-directory', icon: Eye, label: 'Directory' },
-  { href: '/blogs', icon: PenLine, label: 'Blogs' },
+  { href: '/studio', icon: PenLine, label: 'Studio' },
   { href: '/members', icon: UserPlus, label: 'Members' },
   { href: '/mobile-config', icon: Smartphone, label: 'Mobile Config' },
   { href: '/dataroom', icon: FolderOpen, label: 'Dataroom' },
